@@ -1,0 +1,29 @@
+const PATHS: Record<string, string> = {
+  home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+  chat: "M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V6a1 1 0 0 1 1-1z",
+  sync: "M20 11a8 8 0 0 0-14.3-4.9M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9M20 20v-4h-4",
+  settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7.6 7.6 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7.6 7.6 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm9 3-4.3-4.3",
+  back: "M15 5l-7 7 7 7",
+  chevron: "M9 5l7 7-7 7",
+  play: "M8 5v14l11-7z",
+  layers: "M12 3 3 8l9 5 9-5zm-9 9 9 5 9-5M3 16l9 5 9-5",
+  image: "M4 4h16v16H4zM8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM20 16l-5-5-9 9",
+  external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
+  send: "M4 12 20 4l-6 16-3-7z",
+  check: "M5 12.5 10 17 19 7",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  upload: "M12 16V4M7 9l5-5 5 5M4 20h16",
+  paste: "M9 4h6v3H9zM7 5H5v16h14V5h-2",
+};
+
+export function Icon({ name, size = 22, label }: { name: keyof typeof PATHS | string; size?: number; label?: string }) {
+  const filled = name === "play" || name === "home" || name === "chat";
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden={label ? undefined : true} role={label ? "img" : undefined}
+      aria-label={label} fill={filled ? "currentColor" : "none"} stroke={filled ? "none" : "currentColor"}
+      strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d={PATHS[name]} />
+    </svg>
+  );
+}

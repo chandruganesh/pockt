@@ -1,0 +1,139 @@
+# SaveStash
+
+Your saved Instagram posts, sorted into topics you can actually find again.
+
+- **Sync** your Instagram Saved section from your phone's browser with a one-tap shortcut. Only new saves are fetched each time.
+- **Sort** every post by type (image, carousel, video/reel) and by topic, with AI that looks at the images, video and speech, e.g. *Well-being › Physical › Health › Yoga*.
+- **Browse** the topic tree, or **ask** the built-in assistant: "anything about learning?" → pick a topic → tap a post → it opens in Instagram.
+- Runs as a **web app** on iPhone, Android and computers. Add it to your home screen. It costs nothing and uses almost no phone storage.
+
+Everything here runs on free tiers: **Supabase** (database, sign-in, storage, server functions), **Google Gemini** (AI), and any free static host (Cloudflare Pages, Netlify or Vercel).
+
+---
+
+## Try it right now (demo mode)
+
+```bash
+npm install
+npm run dev
+```
+
+Open the address it prints. With no Supabase settings, the app runs in **demo mode** with sample posts, so you can click through every screen.
+
+---
+
+## Set it up for real (about 20 minutes, all free)
+
+### 1. Create the free accounts
+| Service | What it's for | Sign up |
+|---|---|---|
+| Supabase | Database, sign-in, thumbnail storage, server functions | supabase.com |
+| Google AI Studio | Gemini API key for sorting and the assistant | aistudio.google.com → *Get API key* |
+| Cloudflare Pages, Netlify or Vercel | Hosting the web app | any one of them |
+
+### 2. Create the database
+1. In Supabase, create a new project (free plan).
+2. Open **SQL Editor**, paste the contents of `supabase/migrations/0001_init.sql`, and run it.
+3. **Authentication → Sign In / Providers → Email**: keep it on. Turn off *Confirm email* if you want people to sign in right away.
+
+### 3. Deploy the server functions
+Install the Supabase CLI (see supabase.com/docs/guides/cli), then:
+
+```bash
+supabase login
+```
+
+```bash
+supabase link --project-ref YOUR_PROJECT_REF
+```
+
+```bash
+supabase secrets set GEMINI_API_KEY=YOUR_GEMINI_KEY
+```
+
+```bash
+supabase functions deploy ingest
+```
+
+```bash
+supabase functions deploy chat
+```
+
+```bash
+supabase functions deploy classify --no-verify-jwt
+```
+
+`classify` checks sign-in itself, so it can also be called by the scheduled job below.
+
+Optional settings (`supabase secrets set NAME=value`):
+- `GEMINI_MODEL` (default `gemini-2.5-flash`): use whichever model AI Studio lists as free.
+- `GEMINI_DELAY_MS` (default `7000`): the pause between AI requests, to stay under the free per-minute limit.
+- `CLASSIFY_BATCH` (default `6`): how many posts each call sorts.
+
+### 4. Keep sorting in the background (optional, recommended)
+Without this, sorting only runs while the app is open. In **Supabase → Integrations**, enable **pg_cron** and **pg_net**. Then in the SQL Editor run the following, after replacing the two placeholders:
+
+```sql
+select vault.create_secret('YOUR_SERVICE_ROLE_KEY', 'service_role_key');
+
+select cron.schedule('savestash-sort', '*/5 * * * *', $$
+  select net.http_post(
+    url := 'https://YOUR_PROJECT_REF.supabase.co/functions/v1/classify',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'service_role_key')
+    ),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 150000
+  );
+$$);
+```
+
+The service role key is under **Project Settings → API Keys** (the legacy `service_role` key). This job also keeps the free project from pausing for inactivity.
+
+### 5. Put the web app online
+1. Copy `.env.example` to `.env.local` and fill in `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from **Project Settings → API**.
+2. Build with `npm run build` and upload the `dist` folder to your host. Or connect the repository to Cloudflare Pages, Netlify or Vercel: build command `npm run build`, output folder `dist`, and the same two variables set in the host's settings.
+3. Open the site on your phone, create an account, and follow **Sync** in the app.
+
+---
+
+## How syncing works
+
+1. The app gives you a **sync shortcut** (a bookmarklet). You add it to your phone's browser once; the Sync screen shows step-by-step instructions for iPhone, Android and computer.
+2. You open **instagram.com** in that browser, logged in, and tap the shortcut. It reads your Saved list with your own session, a page every 1.5 seconds, and keeps a note on instagram.com in your browser of what it has already seen.
+3. **Only new saves** are collected. It stops once 10 already-known posts appear in their old order. Known posts that moved to the top count as **saved again**, so each post gets one more save date. *Check everything again* reads the whole list and also notices posts you've unsaved.
+4. Tapping **Send to SaveStash** opens the app, which receives the data directly. The data is also copied as a backup, for the *Paste sync data* button.
+5. The server stores each post once, adds a save date for each day you saved it (the same post twice on one day counts once), and keeps one small thumbnail.
+6. Posts are sorted in the background at the free AI tier's pace. The full image or video is used for sorting, then discarded.
+
+**Instagram export:** uploading Instagram's official data download (ZIP or `saved_posts.json`) also works, and gives exact save dates. It has links only, no media, so those posts are sorted roughly until a shortcut sync fills in their images and videos.
+
+---
+
+## What users should know
+
+- **Instagram's rules:** automated access to Instagram is against its terms, even for your own data. The shortcut is deliberately slow and reads only your own Saved list, but a small risk of warnings or temporary limits remains.
+- **Your Instagram password never reaches SaveStash.** The shortcut runs inside instagram.com, in your own browser.
+- **AI and privacy:** post links, captions and temporary copies of images and videos go to the SaveStash server and Google's Gemini free tier, which may use free-tier content to improve Google's products. Only a small thumbnail is kept.
+- **Private accounts:** their posts sync only while you follow them. Deleted posts can't be fetched.
+- **It can break:** the shortcut uses Instagram's private web API. If Instagram changes it, syncing stops until the shortcut is updated (`bookmarklet/sync.js`). The export upload keeps working.
+- **Free-tier pace:** a first sync of hundreds of posts may take a day or so to finish sorting. Later syncs are quick.
+
+---
+
+## Project layout
+
+```
+bookmarklet/sync.js          Sync shortcut that runs on instagram.com
+scripts/build-bookmarklet.mjs  Minifies it into the app
+src/                         Web app (React + Vite)
+  pages/                     Home, Topic, Chat, Sync, Settings, SignIn
+  lib/api.ts                 Supabase data access (demo.ts = sample data)
+  lib/importer.ts            Reads sync data and Instagram export files
+supabase/migrations/         Database tables and security rules
+supabase/functions/
+  ingest/                    Stores new posts, save dates and thumbnails
+  classify/                  Sorts posts into topics with Gemini
+  chat/                      The "Ask" assistant
+```

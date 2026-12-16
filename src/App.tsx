@@ -1,0 +1,67 @@
+import { useEffect, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
+import { Icon } from "./components/Icon";
+import type { KindFilter } from "./components/Kinds";
+import { api } from "./lib/api";
+import { useRoute } from "./lib/router";
+import { startSorting } from "./lib/sorting";
+import { TopicPage, TypePage } from "./pages/Browse";
+import { Chat } from "./pages/Chat";
+import { Home } from "./pages/Home";
+import { Settings } from "./pages/Settings";
+import { SignIn } from "./pages/SignIn";
+import { Sync } from "./pages/Sync";
+
+const NAV = [
+  { href: "#/", label: "Stash", icon: "home", match: (p: string) => p === "/" || p.startsWith("/topic") || p.startsWith("/type") },
+  { href: "#/chat", label: "Ask", icon: "chat", match: (p: string) => p === "/chat" },
+  { href: "#/sync", label: "Sync", icon: "sync", match: (p: string) => p === "/sync" || p === "/import" },
+  { href: "#/settings", label: "Settings", icon: "settings", match: (p: string) => p === "/settings" },
+];
+
+export default function App() {
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const route = useRoute();
+
+  useEffect(() => {
+    api.getSession().then(setSession);
+    return api.onAuthChange(setSession);
+  }, []);
+
+  // Continue sorting anything left over from last time.
+  useEffect(() => {
+    if (session && !api.demo) api.stats().then((s) => { if (s.pending > 0) startSorting(); }).catch(() => {});
+  }, [session]);
+
+  if (session === undefined) return <p className="loading" role="status">Loading…</p>;
+  if (!session) return <SignIn />;
+
+  const p = route.path;
+  let page;
+  if (p.startsWith("/topic/")) page = <TopicPage path={decodeURIComponent(p.slice(7))} />;
+  else if (p.startsWith("/type/")) page = <TypePage kind={p.slice(6) as KindFilter} />;
+  else if (p === "/chat") page = <Chat />;
+  else if (p === "/sync") page = <Sync autoReceive={false} />;
+  else if (p === "/import") page = <Sync autoReceive />;
+  else if (p === "/settings") page = <Settings session={session} />;
+  else page = <Home />;
+
+  return (
+    <>
+      <a href="#main" className="skip" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
+      {api.demo && <p className="demo-banner">Demo mode with sample posts. Connect Supabase to use your own saves.</p>}
+      <main id="main" tabIndex={-1} className="page">{page}</main>
+      <nav className="tabbar" aria-label="Main">
+        {NAV.map((n) => {
+          const active = n.match(p);
+          return (
+            <a key={n.href} href={n.href} aria-current={active ? "page" : undefined} className={active ? "active" : ""}>
+              <Icon name={n.icon} size={24} />
+              <span>{n.label}</span>
+            </a>
+          );
+        })}
+      </nav>
+    </>
+  );
+}
