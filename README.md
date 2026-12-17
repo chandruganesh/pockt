@@ -5,7 +5,7 @@ Your saved Instagram posts, sorted into topics you can actually find again.
 - **Sync** your Instagram Saved section from your phone's browser with a one-tap shortcut. Only new saves are fetched each time.
 - **Sort** every post by type (image, carousel, video/reel) and by topic, with AI that looks at the images, video and speech, e.g. *Well-being › Physical › Health › Yoga*.
 - **Browse** the topic tree, or **ask** the built-in assistant: "anything about learning?" → pick a topic → tap a post → it opens in Instagram.
-- **Make it yours:** five built-in themes (Aurora, Nebula, Solar, Glacier, Volt) or your own two colours, in dark, light or match-your-phone mode. Everything else (glass panels, glows, text) adapts automatically and stays readable.
+- **Make it yours:** 17 built-in themes (dark ones like Aurora, Nebula, Cyberpunk and Holo; light ones like Glacier, Matcha and Paper) or your own two colours, in dark, light or match-your-phone mode. Everything else (glass panels, glows, text) adapts automatically and stays readable.
 - Runs as a **web app** on iPhone, Android and computers. Add it to your home screen. It costs nothing and uses almost no phone storage.
 
 Everything here runs on free tiers: **Supabase** (database, sign-in, storage, server functions), **Google Gemini** (AI), and any free static host (Cloudflare Pages, Netlify or Vercel).

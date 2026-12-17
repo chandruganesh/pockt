@@ -12,6 +12,18 @@ export const PRESETS: Preset[] = [
   { id: "solar", name: "Solar", accent: "#ffb547", accent2: "#ff5d6c", mode: "dark", vibe: "Warm sunset glow" },
   { id: "glacier", name: "Glacier", accent: "#1aa7ec", accent2: "#7c5cff", mode: "light", vibe: "Crisp, bright and cool" },
   { id: "volt", name: "Volt", accent: "#c8ff3d", accent2: "#3dd9ff", mode: "dark", vibe: "Electric lime on black" },
+  { id: "ocean", name: "Deep Ocean", accent: "#2de2e6", accent2: "#3a5bff", mode: "dark", vibe: "Cyan in the deep blue" },
+  { id: "cyberpunk", name: "Cyberpunk", accent: "#f9f871", accent2: "#ff2a6d", mode: "dark", vibe: "Neon yellow and hot pink" },
+  { id: "holo", name: "Holo", accent: "#7cf7ff", accent2: "#ff7cf5", mode: "dark", vibe: "Iridescent hologram" },
+  { id: "royal", name: "Royal", accent: "#ffd166", accent2: "#9d4edd", mode: "dark", vibe: "Gold and purple" },
+  { id: "ember", name: "Ember", accent: "#ff6b35", accent2: "#ffd23f", mode: "dark", vibe: "Glowing coals" },
+  { id: "forest", name: "Forest Neon", accent: "#4ade80", accent2: "#14b8a6", mode: "dark", vibe: "Bioluminescent green" },
+  { id: "rose", name: "Rose Quartz", accent: "#ff8fab", accent2: "#b388ff", mode: "dark", vibe: "Soft pink and lilac" },
+  { id: "crimson", name: "Crimson", accent: "#ff3b5c", accent2: "#ff9f1c", mode: "dark", vibe: "Bold red heat" },
+  { id: "lavender", name: "Lavender Mist", accent: "#8b7bff", accent2: "#ff8fc8", mode: "light", vibe: "Light and dreamy" },
+  { id: "matcha", name: "Matcha", accent: "#5f9f3a", accent2: "#e0a43a", mode: "light", vibe: "Calm green and honey" },
+  { id: "terracotta", name: "Terracotta", accent: "#e07a5f", accent2: "#3d5a80", mode: "light", vibe: "Warm clay and slate" },
+  { id: "paper", name: "Paper", accent: "#111827", accent2: "#6b7280", mode: "light", vibe: "Minimal black and white" },
 ];
 
 const KEY = "savestash:theme";
