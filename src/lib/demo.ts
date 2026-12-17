@@ -163,7 +163,8 @@ export const demoApi: Api = {
   },
   async importPayload(p, onProgress) {
     const total = p.items.length || 1;
-    for (let i = 0; i <= total; i += 5) { onProgress(Math.min(i, total), total); await wait(150); }
+    await wait(250);
+    onProgress(total, total);
     return { added: p.items.length, upgraded: 0, resaved: p.resaved.length, removed: p.removed.length };
   },
   async sortStep() { await wait(600); return { sorted: 0, remaining: 0, rateLimited: false }; },

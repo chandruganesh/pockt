@@ -450,3 +450,15 @@ html[data-mode="light"] .post:hover, html[data-mode="light"] .composer { box-sha
   color: var(--accent-text); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 999px; padding: 4px 10px; margin: 0 0 6px; }
 .chip .chip-count { margin-left: 6px; font-size: 0.78rem; opacity: 0.75; font-variant-numeric: tabular-nums; }
 .note { font-size: 0.85rem; color: var(--muted); margin: 6px 0 0; max-width: 34em; }
+
+/* ---------- Upload progress strip ---------- */
+.upload-bar { position: sticky; top: 0; z-index: 20; display: block; overflow: hidden; margin: 0 auto; max-width: 640px;
+  border-radius: 0 0 16px 16px; background: var(--surface-strong); border: 1px solid var(--line); border-top: 0;
+  color: var(--text); text-decoration: none; font-weight: 600; font-size: 0.9rem; }
+.upload-bar-fill { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--accent));
+  background-size: 200% 100%; animation: flow 2.4s linear infinite; opacity: 0.35; transition: width 0.4s ease; }
+.upload-bar-text { position: relative; display: block; padding: 10px 16px; }
+.upload-bar.paused .upload-bar-fill { animation: none; background: var(--danger); opacity: 0.25; }
+@keyframes flow { from { background-position: 0 0; } to { background-position: 200% 0; } }
+.progress > div { background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--accent)); background-size: 200% 100%; animation: flow 2.4s linear infinite; transition: width 0.4s ease; }
+@media (prefers-reduced-motion: reduce) { .upload-bar-fill, .progress > div { animation: none; } }

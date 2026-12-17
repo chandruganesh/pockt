@@ -5,7 +5,8 @@ import { Icon } from "../components/Icon";
 import { api } from "../lib/api";
 import { ImportError, parseImportText, readImportFile } from "../lib/importer";
 import { appBaseUrl, instagramInBrowserUrl, isStandalone, onReturnToApp } from "../lib/pwa";
-import { startSorting, useSorting } from "../lib/sorting";
+import { useSorting } from "../lib/sorting";
+import { enqueue, resumeUploads, secondsLeft, useUploads } from "../lib/uploads";
 import type { ImportResult, SyncPayload } from "../lib/types";
 
 type Device = "iphone" | "android" | "computer";
@@ -19,14 +20,21 @@ function detectDevice(): Device {
 
 type Phase =
   | { kind: "idle" }
-  | { kind: "importing"; done: number; total: number }
+  | { kind: "importing"; done: number; total: number; eta: number | null }
   | { kind: "done"; result: ImportResult; first: boolean }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; retry?: boolean };
 
 export function Sync({ autoReceive }: { autoReceive: boolean }) {
   const [device, setDevice] = useState<Device>(detectDevice);
   const [copied, setCopied] = useState<string | null>(null);
-  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const [ownPhase, setPhase] = useState<Phase>({ kind: "idle" });
+  const up = useUploads();
+  // What to show: a problem reading the data, else the background upload's progress.
+  const phase: Phase = ownPhase.kind === "error" ? ownPhase
+    : up.running ? { kind: "importing", done: up.done, total: up.total, eta: secondsLeft(up) }
+    : up.error ? { kind: "error", message: up.error, retry: true }
+    : up.finished ? { kind: "done", result: up.finished.result, first: up.finished.first }
+    : ownPhase;
   const [manual, setManual] = useState("");
   const [showManual, setShowManual] = useState(false);
   const sorting = useSorting();
@@ -48,11 +56,9 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
   );
 
   async function importPayload(p: SyncPayload) {
-    setPhase({ kind: "importing", done: 0, total: p.items.length });
+    setPhase({ kind: "idle" });
     try {
-      const result = await api.importPayload(p, (done, total) => setPhase({ kind: "importing", done, total }));
-      setPhase({ kind: "done", result, first: p.first });
-      if (result.added + result.upgraded > 0) startSorting();
+      await enqueue(p); // saved on this device first, then sent in batches in the background
     } catch (e) {
       setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) });
     }
@@ -123,7 +129,12 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
           {phase.kind === "importing" && (
             <>
               <h2>Adding your saves…</h2>
-              <Progress value={phase.done} max={phase.total} label={`${phase.done} of ${phase.total}`} />
+              <Progress value={phase.done} max={phase.total}
+                label={`${phase.done.toLocaleString()} of ${phase.total.toLocaleString()} · ${Math.floor((phase.done / Math.max(1, phase.total)) * 100)}%${phase.eta != null ? ` · ${formatDuration(phase.eta)} left` : ""}`} />
+              <p className="muted small">
+                New posts appear in Pockt as they arrive. Keep this page open until it finishes; if it gets closed,
+                it carries on from where it stopped next time you open Pockt in this browser.
+              </p>
             </>
           )}
           {phase.kind === "done" && (
@@ -152,7 +163,9 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
             <>
               <h2>That didn't work</h2>
               <p>{phase.message}</p>
-              <button type="button" className="btn" onClick={() => setPhase({ kind: "idle" })}>Try again</button>
+              <button type="button" className="btn" onClick={() => { setPhase({ kind: "idle" }); if (phase.retry) resumeUploads(); }}>
+                {phase.retry ? "Continue" : "Try again"}
+              </button>
             </>
           )}
         </section>
@@ -337,4 +350,12 @@ function Progress({ value, max, label }: { value: number; max: number; label: st
       <span className="muted small">{label}</span>
     </div>
   );
+}
+
+function formatDuration(sec: number): string {
+  if (sec < 60) return "under a minute";
+  const min = Math.round(sec / 60);
+  if (min < 60) return `about ${min} min`;
+  const h = Math.floor(min / 60), m = min % 60;
+  return m ? `about ${h} h ${m} min` : `about ${h} h`;
 }

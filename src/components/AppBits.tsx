@@ -1,3 +1,4 @@
+import { useUploads } from "../lib/uploads";
 import { useState } from "react";
 import { isStandalone, platform, promptInstall, useCanPromptInstall } from "../lib/pwa";
 import { Icon } from "./Icon";
@@ -67,4 +68,19 @@ function daysSince(date: string): number {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   return Math.max(0, Math.round((today.getTime() - then.getTime()) / 86_400_000));
+}
+
+/** Small progress strip shown on every page while synced posts are still uploading. */
+export function UploadBar() {
+  const up = useUploads();
+  if (!up.running && !up.error) return null;
+  const pct = Math.floor((up.done / Math.max(1, up.total)) * 100);
+  return (
+    <a className={`upload-bar${up.error ? " paused" : ""}`} href="#/sync" role="status">
+      <span className="upload-bar-fill" style={{ width: `${pct}%` }} aria-hidden="true" />
+      <span className="upload-bar-text">
+        {up.error ? "Upload paused. Tap to continue." : `Adding your saves… ${up.done.toLocaleString()} of ${up.total.toLocaleString()} (${pct}%)`}
+      </span>
+    </a>
+  );
 }

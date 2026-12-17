@@ -138,7 +138,7 @@ function supabaseApi(url: string, anonKey: string): Api {
     async importPayload(p, onProgress) {
       const total = Math.max(1, p.items.length);
       const res: ImportResult = { added: 0, upgraded: 0, resaved: 0, removed: 0 };
-      const chunk = 20;
+      const chunk = 100; // the server takes up to 100 per request
       for (let i = 0; i < Math.max(p.items.length, 1); i += chunk) {
         const first = i === 0;
         const r = await call<ImportResult>("ingest", {

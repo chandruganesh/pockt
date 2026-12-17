@@ -24,7 +24,8 @@ type Body = {
 };
 
 const CODE_RE = /^[A-Za-z0-9_-]{5,64}$/;
-const MAX_ITEMS = 50;
+const MAX_ITEMS = 100;
+const THUMB_CONCURRENCY = 8;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -33,7 +34,9 @@ Deno.serve(async (req) => {
 
   let body: Body;
   try { body = await req.json(); } catch { return json({ error: "Invalid data." }, 400); }
-  const items = (body.items ?? []).filter((i) => i && CODE_RE.test(i.c)).slice(0, MAX_ITEMS);
+  // One entry per code (the same post twice in one batch is a duplicate).
+  const seen = new Set<string>();
+  const items = (body.items ?? []).filter((i) => i && CODE_RE.test(i.c) && !seen.has(i.c) && !!seen.add(i.c)).slice(0, MAX_ITEMS);
   const source = body.source === "export" ? "export" : "sync";
   const now = new Date();
   const prevSync = body.prev && !isNaN(Date.parse(body.prev)) && Date.parse(body.prev) < now.getTime() ? new Date(body.prev) : null;
@@ -41,60 +44,63 @@ Deno.serve(async (req) => {
     ? { saved_at: now.toISOString(), saved_after: null, precision: "unknown" }
     : { saved_at: now.toISOString(), saved_after: prevSync.toISOString(), precision: "window" };
   const db = adminClient();
+  const mediaOf = (item: Item) => ({ img: (item.img ?? []).slice(0, 4), v: item.v ?? null, th: item.th ?? null });
+  const hasMedia = (item: Item) => !!(item.th || item.img?.length || item.v);
 
-  // Existing posts among these codes.
+  // Posts we already have among these codes.
   const codes = items.map((i) => i.c);
   const { data: existing, error: exErr } = await db
-    .from("posts").select("id, code, has_media, status").eq("user_id", uid).in("code", codes.length ? codes : [""]);
+    .from("posts").select("id, code, has_media").eq("user_id", uid).in("code", codes.length ? codes : [""]);
   if (exErr) return json({ error: exErr.message }, 500);
-  const byCode = new Map((existing ?? []).map((p) => [p.code, p]));
+  const byCode = new Map((existing ?? []).map((p) => [p.code as string, p]));
 
-  let added = 0, upgraded = 0;
+  // 1. New posts, in one go.
+  const fresh = items.filter((i) => !byCode.has(i.c));
+  const ids = new Map<string, string>((existing ?? []).map((p) => [p.code as string, p.id as string]));
+  if (fresh.length) {
+    const { data, error } = await db.from("posts").upsert(fresh.map((item) => ({
+      user_id: uid,
+      code: item.c,
+      kind: item.k,
+      username: item.u ?? null,
+      caption: item.cap ? item.cap.slice(0, 600) : null,
+      taken_at: item.ts ? new Date(item.ts * 1000).toISOString() : null,
+      media: mediaOf(item),
+      has_media: hasMedia(item),
+    })), { onConflict: "user_id,code", ignoreDuplicates: true }).select("id, code");
+    if (error) return json({ error: error.message }, 500);
+    for (const p of data ?? []) ids.set(p.code, p.id);
+  }
+  const added = fresh.filter((i) => ids.has(i.c)).length;
+
+  // 2. Posts that first came from the export and now have media: sort them again properly.
+  const upgrades = items.filter((i) => byCode.get(i.c) && !byCode.get(i.c)!.has_media && hasMedia(i));
+  await pool(upgrades, 4, (item) => db.from("posts").update({
+    kind: item.k, username: item.u ?? null, caption: item.cap ? item.cap.slice(0, 600) : null,
+    media: mediaOf(item), has_media: true, status: "pending", attempts: 0, removed_at: null,
+  }).eq("id", byCode.get(item.c)!.id));
+
+  // 3. Still saved: no longer hidden.
+  const stillSaved = (existing ?? []).map((p) => p.id as string);
+  if (stillSaved.length) await db.from("posts").update({ removed_at: null }).in("id", stillSaved).not("removed_at", "is", null);
+
+  // 4. One small thumbnail per new or upgraded post, a few at a time.
+  const needThumb = [...fresh, ...upgrades].filter((i) => i.th && ids.has(i.c));
+  await pool(needThumb, THUMB_CONCURRENCY, async (item) => {
+    const path = await storeThumb(db, uid, item.c, item.th!);
+    if (path) await db.from("posts").update({ thumb_path: path }).eq("id", ids.get(item.c)!);
+  });
+
+  // 5. Save dates.
   const saveRows: SaveRow[] = [];
-
-  await Promise.all(items.map(async (item) => {
-    const hasMedia = !!(item.th || item.img?.length || item.v);
-    const media = { img: (item.img ?? []).slice(0, 4), v: item.v ?? null, th: item.th ?? null };
-    const prev = byCode.get(item.c);
-    let postId = prev?.id as string | undefined;
-
-    if (!prev) {
-      const { data, error } = await db.from("posts").insert({
-        user_id: uid,
-        code: item.c,
-        kind: item.k,
-        username: item.u ?? null,
-        caption: item.cap ?? null,
-        taken_at: item.ts ? new Date(item.ts * 1000).toISOString() : null,
-        media,
-        has_media: hasMedia,
-      }).select("id").single();
-      if (error) { console.error(error.message); return; }
-      postId = data.id;
-      added++;
-    } else if (hasMedia && !prev.has_media) {
-      // Post first came from the export; now we have its media, so sort it again properly.
-      await db.from("posts").update({
-        kind: item.k, username: item.u ?? null, caption: item.cap ?? null, media, has_media: true,
-        status: "pending", attempts: 0, removed_at: null,
-      }).eq("id", prev.id);
-      upgraded++;
-    } else {
-      await db.from("posts").update({ removed_at: null }).eq("id", prev.id);
-    }
-
-    if (postId && item.th && (!prev || !prev.has_media)) {
-      await storeThumb(db, uid, item.c, item.th).then((path) =>
-        path ? db.from("posts").update({ thumb_path: path }).eq("id", postId!) : null
-      );
-    }
-    if (postId) {
-      const when: SaveRow["when"] = item.saved
-        ? { saved_at: new Date(item.saved * 1000).toISOString(), saved_after: null, precision: "exact" }
-        : syncSave();
-      saveRows.push({ post_id: postId, when });
-    }
-  }));
+  for (const item of items) {
+    const postId = ids.get(item.c);
+    if (!postId) continue;
+    const when: SaveRow["when"] = item.saved
+      ? { saved_at: new Date(item.saved * 1000).toISOString(), saved_after: null, precision: "exact" }
+      : syncSave();
+    saveRows.push({ post_id: postId, when });
+  }
 
   // Saved again: add a new save to posts we already have.
   const resaved = (body.resaved ?? []).filter((c) => CODE_RE.test(c)).slice(0, 500);
@@ -110,8 +116,19 @@ Deno.serve(async (req) => {
     await db.from("posts").update({ removed_at: new Date().toISOString() }).eq("user_id", uid).in("code", removed);
   }
 
-  return json({ added, upgraded, resaved: resaved.length, removed: removed.length });
+  return json({ added, upgraded: upgrades.length, resaved: resaved.length, removed: removed.length });
 });
+
+/** Runs fn over items, at most `limit` at a time. */
+async function pool<T>(items: T[], limit: number, fn: (item: T) => PromiseLike<unknown>) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      try { await fn(item); } catch (e) { console.error(e instanceof Error ? e.message : e); }
+    }
+  }));
+}
 
 type SaveRow = {
   post_id: string;

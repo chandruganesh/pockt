@@ -5,6 +5,8 @@ import type { KindFilter } from "./components/Kinds";
 import { api } from "./lib/api";
 import { useRoute } from "./lib/router";
 import { startSorting } from "./lib/sorting";
+import { setUploadsEnabled } from "./lib/uploads";
+import { UploadBar } from "./components/AppBits";
 import { TopicPage, TypePage } from "./pages/Browse";
 import { Chat } from "./pages/Chat";
 import { Home } from "./pages/Home";
@@ -28,6 +30,9 @@ export default function App() {
     return api.onAuthChange(setSession);
   }, []);
 
+  // Continue any upload that was interrupted (closed tab, locked phone, lost connection).
+  useEffect(() => { setUploadsEnabled(!!session); }, [session]);
+
   // Continue sorting anything left over from last time.
   useEffect(() => {
     if (session && !api.demo) api.stats().then((s) => { if (s.pending > 0) startSorting(); }).catch(() => {});
@@ -50,6 +55,7 @@ export default function App() {
     <>
       <a href="#main" className="skip" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>Skip to content</a>
       {api.demo && <p className="demo-banner">Demo mode with sample posts. Connect Supabase to use your own saves.</p>}
+      {p !== "/sync" && p !== "/import" && <UploadBar />}
       <main id="main" tabIndex={-1} className="page">{page}</main>
       <nav className="tabbar" aria-label="Main">
         {NAV.map((n) => {
