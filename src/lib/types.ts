@@ -48,6 +48,10 @@ export type SyncPayload = {
   items: SyncItem[];
   resaved: string[];
   removed: string[];
+  /** The Instagram account the shortcut ran in (for "Continue as @name"). */
+  user?: { username: string; pic: string | null } | null;
+  /** Sent with "Send what I have so far": more of the same sync follows. */
+  partial?: boolean;
 };
 
 export type Stats = { total: number; pending: number; sorted: number; failed: number };

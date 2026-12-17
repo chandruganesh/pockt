@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { ImportError, parseImportText, readImportFile } from "../lib/importer";
 import { appBaseUrl, instagramInBrowserUrl, isStandalone, onReturnToApp } from "../lib/pwa";
 import { useSorting } from "../lib/sorting";
+import { rememberInstagram } from "../lib/account";
 import { enqueue, resumeUploads, secondsLeft, useUploads } from "../lib/uploads";
 import type { ImportResult, SyncPayload } from "../lib/types";
 
@@ -58,6 +59,7 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
   async function importPayload(p: SyncPayload) {
     setPhase({ kind: "idle" });
     try {
+      rememberInstagram(p.user);
       await enqueue(p); // saved on this device first, then sent in batches in the background
     } catch (e) {
       setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) });
@@ -74,6 +76,7 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
       if (!data || data.app !== "pockt") return;
       got = true;
       (ev.source as Window | null)?.postMessage("pockt:received", ev.origin);
+      rememberInstagram(data.user);
       importPayload(data);
     };
     window.addEventListener("message", on);
