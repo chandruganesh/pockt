@@ -147,8 +147,13 @@ Deno.serve(async (req) => {
         console.error(message);
         await noteProblem(db, message);
         // Key, billing or Google-side trouble isn't the posts' fault: stop and try again later.
-        if (!(e instanceof GeminiError) || e.status === 401 || e.status === 403 || e.status >= 500) break;
+        const account = /billing|credit|prepay|payment|precondition|permission|quota|exhausted|suspended|api key/i.test(message);
+        if (!(e instanceof GeminiError) || account || e.status === 401 || e.status === 403 || e.status >= 500) {
+          rateLimited = true; // the app waits a minute before asking again
+          break;
+        }
         for (const post of group) await failed(db, post);
+        break; // one refused request per call at most, in case the cause isn't the posts
       }
     }
   }
