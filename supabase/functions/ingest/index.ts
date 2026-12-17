@@ -29,6 +29,14 @@ const CODE_RE = /^[A-Za-z0-9_-]{5,64}$/;
 const MAX_ITEMS = 100;
 const THUMB_CONCURRENCY = 8;
 
+// Postgres rejects text with half an emoji (a lone surrogate) or a NUL character.
+// Captions cut short by an older sync shortcut can contain both.
+const cleanText = (s: unknown, max: number): string | null => {
+  if (typeof s !== "string" || !s) return null;
+  const chars = Array.from(s.replace(/\u0000/g, "")).slice(0, max).join("");
+  return chars.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "") || null;
+};
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const uid = await userIdFrom(req);
@@ -63,26 +71,41 @@ Deno.serve(async (req) => {
   const fresh = items.filter((i) => !byCode.has(i.c));
   const ids = new Map<string, string>((existing ?? []).map((p) => [p.code as string, p.id as string]));
   if (fresh.length) {
-    const { data, error } = await db.from("posts").upsert(fresh.map((item, i) => ({
+    const rows = fresh.map((item, i) => ({
       priority: priorityOf(item, i),
       user_id: uid,
       code: item.c,
       kind: item.k,
-      username: item.u ?? null,
-      caption: item.cap ? item.cap.slice(0, 600) : null,
+      username: cleanText(item.u, 100),
+      caption: cleanText(item.cap, 600),
       taken_at: item.ts ? new Date(item.ts * 1000).toISOString() : null,
       media: mediaOf(item),
       has_media: hasMedia(item),
-    })), { onConflict: "user_id,code", ignoreDuplicates: true }).select("id, code");
-    if (error) return json({ error: error.message }, 500);
-    for (const p of data ?? []) ids.set(p.code, p.id);
+    }));
+    const insert = (batch: typeof rows) =>
+      db.from("posts").upsert(batch, { onConflict: "user_id,code", ignoreDuplicates: true }).select("id, code");
+    const { data, error } = await insert(rows);
+    if (!error) {
+      for (const p of data ?? []) ids.set(p.code, p.id);
+    } else {
+      // One unreadable post shouldn't block the rest: try them one by one,
+      // then without caption and media, and skip any that still fail.
+      console.warn("bulk insert failed, retrying one by one:", error.message);
+      await pool(rows, 8, async (row) => {
+        let r = await insert([row]);
+        if (r.error) r = await insert([{ ...row, caption: null, media: { img: [], v: null, th: row.media.th }, has_media: !!row.media.th }]);
+        if (r.error) { console.warn("skipped post", row.code, r.error.message); return; }
+        for (const p of r.data ?? []) ids.set(p.code, p.id);
+      });
+      if (!ids.size && fresh.length === items.length) return json({ error: error.message }, 500);
+    }
   }
   const added = fresh.filter((i) => ids.has(i.c)).length;
 
   // 2. Posts that first came from the export and now have media: sort them again properly.
   const upgrades = items.filter((i) => byCode.get(i.c) && !byCode.get(i.c)!.has_media && hasMedia(i));
   await pool(upgrades, 4, (item) => db.from("posts").update({
-    kind: item.k, username: item.u ?? null, caption: item.cap ? item.cap.slice(0, 600) : null,
+    kind: item.k, username: cleanText(item.u, 100), caption: cleanText(item.cap, 600),
     media: mediaOf(item), has_media: true, status: "pending", attempts: 0, removed_at: null,
   }).eq("id", byCode.get(item.c)!.id));
 

@@ -180,7 +180,7 @@
       c: m.code,
       k: kind,
       u: m.user && m.user.username,
-      cap: m.caption && m.caption.text ? m.caption.text.slice(0, 300) : null,
+      cap: m.caption && m.caption.text ? Array.from(m.caption.text.replace(/\u0000/g, "")).slice(0, 300).join("") : null,
       ts: m.taken_at || null,
       th: pickImage(m, 240) || pickImage(cover, 240),
       img: [],
