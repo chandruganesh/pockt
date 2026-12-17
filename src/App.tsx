@@ -13,7 +13,7 @@ import { SignIn } from "./pages/SignIn";
 import { Sync } from "./pages/Sync";
 
 const NAV = [
-  { href: "#/", label: "Stash", icon: "home", match: (p: string) => p === "/" || p.startsWith("/topic") || p.startsWith("/type") },
+  { href: "#/", label: "Home", icon: "home", match: (p: string) => p === "/" || p.startsWith("/topic") || p.startsWith("/type") },
   { href: "#/chat", label: "Ask", icon: "chat", match: (p: string) => p === "/chat" },
   { href: "#/sync", label: "Sync", icon: "sync", match: (p: string) => p === "/sync" || p === "/import" },
   { href: "#/settings", label: "Settings", icon: "settings", match: (p: string) => p === "/settings" },

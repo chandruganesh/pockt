@@ -1,6 +1,6 @@
-# SaveStash
+# Pockt
 
-Your saved Instagram posts, sorted into topics you can actually find again.
+Your saved Instagram posts, sorted by topic and date, ready when you need them.
 
 - **Sync** your Instagram Saved section from your phone's browser with a one-tap shortcut. Only new saves are fetched each time.
 - **Sort** every post by type (image, carousel, video/reel) and by topic, with AI that looks at the images, video and speech, e.g. *Well-being › Physical › Health › Yoga*.
@@ -77,7 +77,7 @@ Without this, sorting only runs while the app is open. In **Supabase → Integra
 ```sql
 select vault.create_secret('YOUR_SERVICE_ROLE_KEY', 'service_role_key');
 
-select cron.schedule('savestash-sort', '*/5 * * * *', $$
+select cron.schedule('pockt-sort', '*/5 * * * *', $$
   select net.http_post(
     url := 'https://YOUR_PROJECT_REF.supabase.co/functions/v1/classify',
     headers := jsonb_build_object(
@@ -101,7 +101,7 @@ The service role key is under **Project Settings → API Keys** (the legacy `ser
 
 ## Using it like a mobile app
 
-SaveStash is an installable web app (PWA). It doesn't need an app store.
+Pockt is an installable web app (PWA). It doesn't need an app store.
 
 - **iPhone:** open the site in Safari → **Share** → **Add to Home Screen**.
 - **Android:** open it in Chrome → **⋮** → **Install app** / **Add to Home screen**. The app's **Install app** button does this in one tap where the browser allows it.
@@ -110,14 +110,14 @@ From the home-screen icon it opens full screen, with no browser bars, and starts
 
 **Syncing is the one step that happens in the browser**, because the shortcut has to run on instagram.com. In the app, **Sync now** shows how long ago you last synced (and reminds you after a week). It opens instagram.com in Safari or Chrome. When you come back to the app, the new posts are already there.
 
-On iPhone, the home-screen app and Safari keep separate sign-ins, so sign in to SaveStash in both once.
+On iPhone, the home-screen app and Safari keep separate sign-ins, so sign in to Pockt in both once.
 
 ## How syncing works
 
 1. The app gives you a **sync shortcut** (a bookmarklet). You add it to your phone's browser once; the Sync screen shows step-by-step instructions for iPhone, Android and computer.
 2. You open **instagram.com** in that browser, logged in, and tap the shortcut. It reads your Saved list with your own session, a page every 1.5 seconds, and keeps a note on instagram.com in your browser of what it has already seen.
 3. **Only new saves** are collected. It stops once 10 already-known posts appear in their old order. Known posts that moved to the top count as **saved again**, so each post gets one more save date. *Check everything again* reads the whole list and also notices posts you've unsaved.
-4. Tapping **Send to SaveStash** opens the app, which receives the data directly. The data is also copied as a backup, for the *Paste sync data* button.
+4. Tapping **Send to Pockt** opens the app, which receives the data directly. The data is also copied as a backup, for the *Paste sync data* button.
 5. The server stores each post once, adds a save date for each day you saved it (the same post twice on one day counts once), and keeps one small thumbnail.
 6. Posts are sorted in the background at the free AI tier's pace. The full image or video is used for sorting, then discarded.
 
@@ -125,11 +125,33 @@ On iPhone, the home-screen app and Safari keep separate sign-ins, so sign in to 
 
 ---
 
+## Save dates and asking by date
+
+Pockt remembers when you saved each post, so you can ask things like
+"list all my saves between 1st October 2026 and November 2026". The answer is
+grouped by topic, with a count for each; tap a topic to narrow down, still
+within those dates. Topic pages and the type page also have a "Saved when"
+filter (last 7 days, last month, pick dates, and so on).
+
+Instagram doesn't show save dates in the Saved screen, so how exact a date is
+depends on where it came from:
+
+| Source | What Pockt knows | Shown as |
+| --- | --- | --- |
+| Instagram export (Accounts Center download) | The exact date and time | "Saved 3 Oct, 2:32 pm" |
+| A sync | Saved some time between your previous sync and this one | "Saved 28 Oct – 3 Nov" |
+| Your very first sync | Only that it was saved before that day | "Saved before 11 Dec" |
+
+Sync often and the windows stay short. Upload the export once to get exact
+times for everything you saved before you started using Pockt; exact times
+replace the rough ones automatically. Posts with only a "before" date are left
+out of date searches, and the chat tells you how many.
+
 ## What users should know
 
 - **Instagram's rules:** automated access to Instagram is against its terms, even for your own data. The shortcut is deliberately slow and reads only your own Saved list, but a small risk of warnings or temporary limits remains.
-- **Your Instagram password never reaches SaveStash.** The shortcut runs inside instagram.com, in your own browser.
-- **AI and privacy:** post links, captions and temporary copies of images and videos go to the SaveStash server and Google's Gemini free tier, which may use free-tier content to improve Google's products. Only a small thumbnail is kept.
+- **Your Instagram password never reaches Pockt.** The shortcut runs inside instagram.com, in your own browser.
+- **AI and privacy:** post links, captions and temporary copies of images and videos go to the Pockt server and Google's Gemini free tier, which may use free-tier content to improve Google's products. Only a small thumbnail is kept.
 - **Private accounts:** their posts sync only while you follow them. Deleted posts can't be fetched.
 - **It can break:** the shortcut uses Instagram's private web API. If Instagram changes it, syncing stops until the shortcut is updated (`bookmarklet/sync.js`). The export upload keeps working.
 - **Free-tier pace:** a first sync of hundreds of posts may take a day or so to finish sorting. Later syncs are quick.

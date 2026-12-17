@@ -65,9 +65,9 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
     const on = (ev: MessageEvent) => {
       if (got || !/^https:\/\/(www\.)?instagram\.com$/.test(ev.origin)) return;
       const data = ev.data as SyncPayload;
-      if (!data || data.app !== "savestash") return;
+      if (!data || data.app !== "pockt") return;
       got = true;
-      (ev.source as Window | null)?.postMessage("savestash:received", ev.origin);
+      (ev.source as Window | null)?.postMessage("pockt:received", ev.origin);
       importPayload(data);
     };
     window.addEventListener("message", on);
@@ -139,10 +139,10 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
                 <p>{sorting.waiting ? "Pausing for the free AI limit, then continuing…" : sorting.remaining > 0 ? `Sorting into topics… ${sorting.remaining} left.` : "Sorting into topics…"} You can leave this page.</p>
               )}
               {standalone ? (
-                <a className="btn btn-primary" href="#/">See your stash</a>
+                <a className="btn btn-primary" href="#/">See your Pockt</a>
               ) : (
                 <>
-                  <p className="back-to-app"><b>All set. Go back to the SaveStash app on your home screen.</b> Your new posts are already there. You can close this tab.</p>
+                  <p className="back-to-app"><b>All set. Go back to the Pockt app on your home screen.</b> Your new posts are already there. You can close this tab.</p>
                   <a className="btn" href="#/">Or view them here</a>
                 </>
               )}
@@ -174,8 +174,8 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
                 <button type="button" className="link-btn inline" onClick={() => copy("instagram.com", "ig2")}>{copied === "ig2" ? "Copied" : "Copy it"}</button>
               </span>
             </li>
-            <li>{device === "android" ? <>Tap the address bar, type <b>SaveStash sync</b>, and tap the bookmark.</> : <>Open your bookmarks and tap <b>SaveStash sync</b>.</>}</li>
-            <li>Tap <b>Get new saves</b>, then <b>Send to SaveStash</b>.</li>
+            <li>{device === "android" ? <>Tap the address bar, type <b>Pockt sync</b>, and tap the bookmark.</> : <>Open your bookmarks and tap <b>Pockt sync</b>.</>}</li>
+            <li>Tap <b>Get new saves</b>, then <b>Send to Pockt</b>.</li>
             <li>Come back to this app. New posts show up here on their own.</li>
           </ol>
         </section>
@@ -198,7 +198,7 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
               <li>Drag this button onto the bookmarks bar:
                 <div className="drag-wrap">
                   {/* React blocks javascript: links, so the href is set directly on the element. */}
-                  <a className="btn btn-primary bookmarklet" ref={(el) => { el?.setAttribute("href", bookmarklet); }} onClick={(e) => { e.preventDefault(); alert("Drag this button to your bookmarks bar instead of clicking it."); }}>SaveStash sync</a>
+                  <a className="btn btn-primary bookmarklet" ref={(el) => { el?.setAttribute("href", bookmarklet); }} onClick={(e) => { e.preventDefault(); alert("Drag this button to your bookmarks bar instead of clicking it."); }}>Pockt sync</a>
                 </div>
               </li>
             </ol>
@@ -212,15 +212,15 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
               </li>
               {device === "iphone" ? (
                 <>
-                  <li>In Safari, tap <b>Share</b> → <b>Add Bookmark</b>. Name it <b>SaveStash sync</b> and tap Save.</li>
-                  <li>Tap the <b>Bookmarks</b> button → <b>Edit</b> → tap <b>SaveStash sync</b>.</li>
+                  <li>In Safari, tap <b>Share</b> → <b>Add Bookmark</b>. Name it <b>Pockt sync</b> and tap Save.</li>
+                  <li>Tap the <b>Bookmarks</b> button → <b>Edit</b> → tap <b>Pockt sync</b>.</li>
                   <li>Clear the address field, paste the shortcut, and tap Done.</li>
                 </>
               ) : (
                 <>
                   <li>In Chrome, tap <b>⋮</b> → the <b>☆ star</b> to bookmark this page.</li>
                   <li>Tap <b>Edit</b> on the message that appears (or open ⋮ → Bookmarks and edit it).</li>
-                  <li>Name it <b>SaveStash sync</b>, replace the URL with the shortcut you copied, and save.</li>
+                  <li>Name it <b>Pockt sync</b>, replace the URL with the shortcut you copied, and save.</li>
                 </>
               )}
             </ol>
@@ -243,7 +243,7 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
               <li>Drag this button onto the bookmarks bar:
                 <div className="drag-wrap">
                   {/* React blocks javascript: links, so the href is set directly on the element. */}
-                  <a className="btn btn-primary bookmarklet" ref={(el) => { el?.setAttribute("href", bookmarklet); }} onClick={(e) => { e.preventDefault(); alert("Drag this button to your bookmarks bar instead of clicking it."); }}>SaveStash sync</a>
+                  <a className="btn btn-primary bookmarklet" ref={(el) => { el?.setAttribute("href", bookmarklet); }} onClick={(e) => { e.preventDefault(); alert("Drag this button to your bookmarks bar instead of clicking it."); }}>Pockt sync</a>
                 </div>
               </li>
             </ol>
@@ -257,15 +257,15 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
               </li>
               {device === "iphone" ? (
                 <>
-                  <li>In Safari, tap <b>Share</b> → <b>Add Bookmark</b>. Name it <b>SaveStash sync</b> and tap Save.</li>
-                  <li>Tap the <b>Bookmarks</b> button → <b>Edit</b> → tap <b>SaveStash sync</b>.</li>
+                  <li>In Safari, tap <b>Share</b> → <b>Add Bookmark</b>. Name it <b>Pockt sync</b> and tap Save.</li>
+                  <li>Tap the <b>Bookmarks</b> button → <b>Edit</b> → tap <b>Pockt sync</b>.</li>
                   <li>Clear the address field, paste the shortcut, and tap Done.</li>
                 </>
               ) : (
                 <>
                   <li>In Chrome, tap <b>⋮</b> → the <b>☆ star</b> to bookmark this page.</li>
                   <li>Tap <b>Edit</b> on the message that appears (or open ⋮ → Bookmarks and edit it).</li>
-                  <li>Name it <b>SaveStash sync</b>, replace the URL with the shortcut you copied, and save.</li>
+                  <li>Name it <b>Pockt sync</b>, replace the URL with the shortcut you copied, and save.</li>
                 </>
               )}
             </ol>
@@ -285,10 +285,10 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
               <Icon name={copied === "ig" ? "check" : "copy"} />{copied === "ig" ? "Copied" : "Copy “instagram.com”"}
             </button>
           </li>
-          {device === "iphone" && <li>Tap the <b>Bookmarks</b> button and tap <b>SaveStash sync</b>.</li>}
-          {device === "android" && <li>Tap the address bar, type <b>SaveStash sync</b>, and tap the bookmark that appears in the suggestions.</li>}
-          {device === "computer" && <li>Click <b>SaveStash sync</b> on your bookmarks bar.</li>}
-          <li>Tap <b>Get new saves</b>, wait for it to finish, then tap <b>Send to SaveStash</b>. This app opens and adds them.</li>
+          {device === "iphone" && <li>Tap the <b>Bookmarks</b> button and tap <b>Pockt sync</b>.</li>}
+          {device === "android" && <li>Tap the address bar, type <b>Pockt sync</b>, and tap the bookmark that appears in the suggestions.</li>}
+          {device === "computer" && <li>Click <b>Pockt sync</b> on your bookmarks bar.</li>}
+          <li>Tap <b>Get new saves</b>, wait for it to finish, then tap <b>Send to Pockt</b>. This app opens and adds them.</li>
         </ol>
         <p className="muted small">Your Instagram password never leaves Instagram. The shortcut reads your Saved list slowly, like you scrolling it yourself.</p>
       </section>

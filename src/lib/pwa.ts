@@ -48,10 +48,10 @@ export function registerServiceWorker() {
 
 /** Small local copy of what the home screen shows, so it appears instantly and offline. */
 export function readCache<T>(key: string): T | null {
-  try { return JSON.parse(localStorage.getItem(`savestash:cache:${key}`) ?? "null"); } catch { return null; }
+  try { return JSON.parse(localStorage.getItem(`pockt:cache:${key}`) ?? "null"); } catch { return null; }
 }
 export function writeCache(key: string, value: unknown) {
-  try { localStorage.setItem(`savestash:cache:${key}`, JSON.stringify(value)); } catch { /* storage full or blocked */ }
+  try { localStorage.setItem(`pockt:cache:${key}`, JSON.stringify(value)); } catch { /* storage full or blocked */ }
 }
 
 /** Re-runs a refresh when the user comes back to the app (e.g. after syncing in the browser). */

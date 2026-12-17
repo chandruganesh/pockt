@@ -1,22 +1,24 @@
 import { useEffect, useState } from "react";
+import { DateFilter } from "../components/DateFilter";
 import { Icon } from "../components/Icon";
 import { KindTabs, type KindFilter } from "../components/Kinds";
 import { PostList } from "../components/PostCard";
 import { api } from "../lib/api";
 import { topicHref } from "../lib/router";
-import type { Post, Topic } from "../lib/types";
+import type { DateRange, Post, Topic } from "../lib/types";
 
 /** A topic at any depth: breadcrumbs, its sub-topics, and the posts inside it. */
 export function TopicPage({ path }: { path: string }) {
   const [topics, setTopics] = useState<Topic[]>([]);
   const [posts, setPosts] = useState<Post[] | null>(null);
   const [kind, setKind] = useState<KindFilter>("");
+  const [range, setRange] = useState<DateRange | null>(null);
 
   useEffect(() => { api.topics().then(setTopics); }, []);
   useEffect(() => {
     setPosts(null);
-    api.posts({ topic: path, kind: kind || undefined }).then(setPosts);
-  }, [path, kind]);
+    api.posts({ topic: path, kind: kind || undefined, range }).then(setPosts);
+  }, [path, kind, range]);
 
   const parts = path.split("/");
   const current = topics.find((t) => t.path === path);
@@ -59,7 +61,8 @@ export function TopicPage({ path }: { path: string }) {
       <section aria-labelledby="posts-h">
         <h2 id="posts-h" className="section-title">{subs.length ? "All posts in this topic" : "Posts"}</h2>
         <KindTabs value={kind} onChange={setKind} />
-        {posts ? <PostList posts={posts} empty="No posts of this type here." /> : <p className="muted" role="status">Loading…</p>}
+        <DateFilter value={range} onChange={setRange} />
+        {posts ? <PostList posts={posts} empty={range ? "Nothing saved here in those dates." : "No posts of this type here."} /> : <p className="muted" role="status">Loading…</p>}
       </section>
     </>
   );
@@ -69,13 +72,15 @@ export function TopicPage({ path }: { path: string }) {
 export function TypePage({ kind }: { kind: KindFilter }) {
   const [value, setValue] = useState<KindFilter>(kind);
   const [posts, setPosts] = useState<Post[] | null>(null);
-  useEffect(() => { setPosts(null); api.posts({ kind: value || undefined }).then(setPosts); }, [value]);
+  const [range, setRange] = useState<DateRange | null>(null);
+  useEffect(() => { setPosts(null); api.posts({ kind: value || undefined, range }).then(setPosts); }, [value, range]);
   return (
     <>
       <nav aria-label="Breadcrumb" className="crumbs"><ol><li><a href="#/">Home</a></li><li><span aria-current="page">By type</span></li></ol></nav>
       <header className="page-head"><h1>By type</h1></header>
       <KindTabs value={value} onChange={setValue} />
-      {posts ? <PostList posts={posts} /> : <p className="muted" role="status">Loading…</p>}
+      <DateFilter value={range} onChange={setRange} />
+      {posts ? <PostList posts={posts} empty={range ? "Nothing saved in those dates." : undefined} /> : <p className="muted" role="status">Loading…</p>}
     </>
   );
 }

@@ -1,10 +1,8 @@
 import { api } from "../lib/api";
+import { describeSave } from "../lib/dates";
 import { topicHref } from "../lib/router";
 import { instagramUrl, KIND_LABEL, topicName, type Post } from "../lib/types";
 import { Icon } from "./Icon";
-
-const fmt = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
-const fmtDate = (d: string) => fmt.format(new Date(d + "T00:00:00"));
 
 export function PostCard({ post }: { post: Post }) {
   const kindIcon = post.kind === "reel" || post.kind === "video" ? "play" : post.kind === "carousel" ? "layers" : "image";
@@ -25,7 +23,12 @@ export function PostCard({ post }: { post: Post }) {
         </div>
         <div className="post-body">
           <p className="post-summary">{post.summary ?? (post.status === "pending" ? "Sorting…" : "No description yet")}</p>
-          {post.savedDates.length > 0 && <p className="post-meta">Saved {post.savedDates.map(fmtDate).join(" · ")}</p>}
+          {post.saves.length > 0 && (
+            <p className="post-meta">
+              {describeSave(post.saves[0])}
+              {post.saves.length > 1 && <> · saved {post.saves.length}×</>}
+            </p>
+          )}
         </div>
       </a>
       {post.topics.length > 0 && (

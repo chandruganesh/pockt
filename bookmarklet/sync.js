@@ -1,12 +1,12 @@
-// SaveStash sync shortcut (bookmarklet).
+// Pockt sync shortcut (bookmarklet).
 // Runs on instagram.com while you are logged in, reads your Saved section with your own
-// session, and hands only what's new to the SaveStash web app.
+// session, and hands only what's new to the Pockt web app.
 //
 // It relies on Instagram's private web API, which can change without notice.
 // __APP_URL__ is replaced with the web app's address when the shortcut is generated.
 (function () {
   var APP_URL = "__APP_URL__";
-  var STORE = "savestash:v1";
+  var STORE = "pockt:v1";
   var PAGE_DELAY_MS = 1500; // go slowly: one page of saves every 1.5 s
   var STOP_AFTER_KNOWN = 10; // stop once 10 known posts in a row are in their old order
 
@@ -16,28 +16,28 @@
     }
     return;
   }
-  if (document.getElementById("savestash-panel")) return;
+  if (document.getElementById("pockt-panel")) return;
 
   // ---------- small UI panel ----------
   var panel = document.createElement("div");
-  panel.id = "savestash-panel";
+  panel.id = "pockt-panel";
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-labelledby", "savestash-title");
+  panel.setAttribute("aria-labelledby", "pockt-title");
   panel.style.cssText =
     "position:fixed;inset:auto 12px 12px 12px;z-index:2147483647;max-width:440px;margin:0 auto;" +
     "background:#fff;color:#1b1b1f;border-radius:18px;padding:20px;font:16px/1.45 -apple-system,system-ui,sans-serif;" +
     "box-shadow:0 12px 40px rgba(0,0,0,.35)";
   panel.innerHTML =
-    '<h2 id="savestash-title" style="margin:0 0 6px;font-size:19px">SaveStash sync</h2>' +
-    '<p id="savestash-status" aria-live="polite" style="margin:0 0 14px"></p>' +
-    '<div id="savestash-progress" style="height:8px;background:#eee;border-radius:99px;overflow:hidden;margin:0 0 16px">' +
+    '<h2 id="pockt-title" style="margin:0 0 6px;font-size:19px">Pockt sync</h2>' +
+    '<p id="pockt-status" aria-live="polite" style="margin:0 0 14px"></p>' +
+    '<div id="pockt-progress" style="height:8px;background:#eee;border-radius:99px;overflow:hidden;margin:0 0 16px">' +
     '<div style="height:100%;width:0;background:#2f5d50;transition:width .3s"></div></div>' +
-    '<div id="savestash-actions" style="display:flex;flex-direction:column;gap:10px"></div>';
+    '<div id="pockt-actions" style="display:flex;flex-direction:column;gap:10px"></div>';
   document.body.appendChild(panel);
-  var statusEl = panel.querySelector("#savestash-status");
-  var barEl = panel.querySelector("#savestash-progress div");
-  var actionsEl = panel.querySelector("#savestash-actions");
+  var statusEl = panel.querySelector("#pockt-status");
+  var barEl = panel.querySelector("#pockt-progress div");
+  var actionsEl = panel.querySelector("#pockt-actions");
 
   function setStatus(text, pct) {
     statusEl.textContent = text;
@@ -59,8 +59,8 @@
 
   // ---------- saved state kept on instagram.com in this browser ----------
   function load() {
-    try { return JSON.parse(localStorage.getItem(STORE)) || { order: [], lastPayload: null }; }
-    catch (e) { return { order: [], lastPayload: null }; }
+    try { return JSON.parse(localStorage.getItem(STORE)) || { order: [], lastPayload: null, lastSyncAt: null }; }
+    catch (e) { return { order: [], lastPayload: null, lastSyncAt: null }; }
   }
   function save(state) {
     try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* storage full: next sync re-checks */ }
@@ -204,28 +204,48 @@
     var rest = stoppedEarly ? state.order.filter(function (c) { return !seenSet[c]; }) : [];
     state.order = seen.concat(rest);
 
+    // A previous sync that never reached the app is folded into this one, so nothing is lost.
+    // (Sending something twice is harmless: the app removes duplicates.)
+    var carry = state.lastPayload && !state.lastPayload.sent ? state.lastPayload : null;
+    var carried = 0;
+    if (carry) {
+      var freshCodes = {};
+      fresh.forEach(function (it) { freshCodes[it.c] = true; });
+      var old = (carry.items || []).filter(function (it) { return !freshCodes[it.c]; });
+      carried = old.length + (carry.resaved || []).length;
+      fresh = old.concat(fresh);
+      resaved = unique((carry.resaved || []).concat(resaved));
+      removed = unique((carry.removed || []).filter(function (c) { return !seenSet[c]; }).concat(removed));
+    }
+
+    var nowIso = new Date().toISOString();
     var payload = {
-      app: "savestash",
+      app: "pockt",
       v: 1,
-      at: new Date().toISOString(),
+      at: nowIso,
+      // New saves happened between this and now (from the unsent sync's start, if one was carried over).
+      prev: carry ? carry.prev || null : state.lastSyncAt || null,
       full: !stoppedEarly,
-      first: firstSync,
+      first: firstSync || !!(carry && carry.first),
       items: fresh,
       resaved: resaved,
       removed: removed,
+      sent: false,
     };
     state.lastPayload = payload;
+    state.lastSyncAt = nowIso;
     save(state);
 
     var summary = fresh.length + " new, " + resaved.length + " saved again" +
-      (removed.length ? ", " + removed.length + " no longer saved" : "") + ".";
+      (removed.length ? ", " + removed.length + " no longer saved" : "") + "." +
+      (carried ? " This includes " + carried + " from a sync that wasn't sent yet." : "");
     if (!fresh.length && !resaved.length && !removed.length) {
       setStatus("You're up to date. No new saves since your last sync.", 100);
       button("Close", true, close);
       button("Check everything again", false, function () { run(true); });
       return;
     }
-    setStatus("Done reading. " + summary + " Tap below to send them to SaveStash.", 100);
+    setStatus("Done reading. " + summary + " Tap below to send them to Pockt.", 100);
     offerHandoff(payload);
   }
 
@@ -244,10 +264,18 @@
     return ok;
   }
 
+  function markSent(payload) {
+    if (state.lastPayload && state.lastPayload.at === payload.at) { state.lastPayload.sent = true; save(state); }
+  }
+  function unique(list) {
+    var seen = {};
+    return list.filter(function (c) { if (seen[c]) return false; seen[c] = true; return true; });
+  }
+
   function offerHandoff(payload) {
     clearActions();
     var json = JSON.stringify(payload);
-    button("Send to SaveStash", true, function () {
+    button("Send to Pockt", true, function () {
       var copied = copyText(json);
       // Try direct hand-off first; the copied text is the backup.
       var w = window.open(APP_URL + "/#/import?via=message", "_blank");
@@ -258,18 +286,19 @@
         if (tries > 20) clearInterval(timer);
       }, 500);
       window.addEventListener("message", function (ev) {
-        if (ev.origin === APP_URL && ev.data === "savestash:received") clearInterval(timer);
+        if (ev.origin === APP_URL && ev.data === "pockt:received") { clearInterval(timer); markSent(payload); }
       });
       setStatus(copied
-        ? "Opening SaveStash. If it asks, tap “Paste sync data” there."
-        : "Opening SaveStash. If nothing arrives there, come back and tap “Download file”.", 100);
+        ? "Opening Pockt. If it asks, tap “Paste sync data” there."
+        : "Opening Pockt. If nothing arrives there, come back and tap “Download file”.", 100);
     });
     button("Download file instead", false, function () {
       var blob = new Blob([json], { type: "application/json" });
       var a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "savestash-sync-" + payload.at.slice(0, 10) + ".json";
+      a.download = "pockt-sync-" + payload.at.slice(0, 10) + ".json";
       document.body.appendChild(a); a.click(); a.remove();
+      markSent(payload);
     });
     button("Close", false, close);
   }

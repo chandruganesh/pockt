@@ -1,6 +1,6 @@
 {
-  "name": "SaveStash",
-  "short_name": "SaveStash",
+  "name": "Pockt",
+  "short_name": "Pockt",
   "description": "Sort your saved Instagram posts into topics and find them again.",
   "start_url": "/",
   "display": "standalone",

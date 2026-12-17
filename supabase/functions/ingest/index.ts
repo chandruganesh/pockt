@@ -16,6 +16,8 @@ type Item = {
 
 type Body = {
   source: "sync" | "export";
+  first?: boolean;          // first sync: we can't know when older posts were saved
+  prev?: string | null;     // time of the previous sync: new saves happened after it
   items: Item[];
   resaved?: string[];
   removed?: string[];
@@ -33,7 +35,11 @@ Deno.serve(async (req) => {
   try { body = await req.json(); } catch { return json({ error: "Invalid data." }, 400); }
   const items = (body.items ?? []).filter((i) => i && CODE_RE.test(i.c)).slice(0, MAX_ITEMS);
   const source = body.source === "export" ? "export" : "sync";
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const prevSync = body.prev && !isNaN(Date.parse(body.prev)) && Date.parse(body.prev) < now.getTime() ? new Date(body.prev) : null;
+  const syncSave = (): SaveRow["when"] => body.first || !prevSync
+    ? { saved_at: now.toISOString(), saved_after: null, precision: "unknown" }
+    : { saved_at: now.toISOString(), saved_after: prevSync.toISOString(), precision: "window" };
   const db = adminClient();
 
   // Existing posts among these codes.
@@ -44,7 +50,7 @@ Deno.serve(async (req) => {
   const byCode = new Map((existing ?? []).map((p) => [p.code, p]));
 
   let added = 0, upgraded = 0;
-  const saveRows: { user_id: string; post_id: string; saved_on: string; source: string }[] = [];
+  const saveRows: SaveRow[] = [];
 
   await Promise.all(items.map(async (item) => {
     const hasMedia = !!(item.th || item.img?.length || item.v);
@@ -83,21 +89,20 @@ Deno.serve(async (req) => {
       );
     }
     if (postId) {
-      const savedOn = item.saved ? new Date(item.saved * 1000).toISOString().slice(0, 10) : today;
-      saveRows.push({ user_id: uid, post_id: postId, saved_on: savedOn, source });
+      const when: SaveRow["when"] = item.saved
+        ? { saved_at: new Date(item.saved * 1000).toISOString(), saved_after: null, precision: "exact" }
+        : syncSave();
+      saveRows.push({ post_id: postId, when });
     }
   }));
 
-  // Saved again: add today's date to posts we already have.
+  // Saved again: add a new save to posts we already have.
   const resaved = (body.resaved ?? []).filter((c) => CODE_RE.test(c)).slice(0, 500);
   if (resaved.length) {
     const { data } = await db.from("posts").select("id").eq("user_id", uid).in("code", resaved);
-    for (const p of data ?? []) saveRows.push({ user_id: uid, post_id: p.id, saved_on: today, source });
+    for (const p of data ?? []) saveRows.push({ post_id: p.id, when: syncSave() });
   }
-  if (saveRows.length) {
-    // Same post on the same date is a duplicate and is skipped.
-    await db.from("saves").upsert(saveRows, { onConflict: "post_id,saved_on", ignoreDuplicates: true });
-  }
+  await storeSaves(db, uid, source, saveRows);
 
   // No longer in Saved: keep the post, but hide it.
   const removed = (body.removed ?? []).filter((c) => CODE_RE.test(c)).slice(0, 2000);
@@ -107,6 +112,41 @@ Deno.serve(async (req) => {
 
   return json({ added, upgraded, resaved: resaved.length, removed: removed.length });
 });
+
+type SaveRow = {
+  post_id: string;
+  when: { saved_at: string; saved_after: string | null; precision: "exact" | "window" | "unknown" };
+};
+
+/**
+ * Stores save dates. An exact date (from Instagram's export) replaces a rougher sync date
+ * for the same save: one whose window it falls in, or an "unknown" one it comes before.
+ * The same post saved twice on the same date is a duplicate and is skipped.
+ */
+async function storeSaves(db: ReturnType<typeof adminClient>, uid: string, source: string, rows: SaveRow[]) {
+  if (!rows.length) return;
+  const exact = rows.filter((r) => r.when.precision === "exact");
+  if (exact.length) {
+    const { data: rough } = await db.from("saves").select("id, post_id, saved_at, saved_after")
+      .in("post_id", exact.map((r) => r.post_id)).neq("precision", "exact");
+    const DAY = 86_400_000;
+    const replace = (rough ?? []).filter((old) => exact.some((r) => {
+      if (r.post_id !== old.post_id) return false;
+      const t = Date.parse(r.when.saved_at);
+      return t <= Date.parse(old.saved_at) + DAY && (!old.saved_after || t >= Date.parse(old.saved_after) - DAY);
+    }));
+    if (replace.length) await db.from("saves").delete().in("id", replace.map((r) => r.id));
+  }
+  await db.from("saves").upsert(rows.map((r) => ({
+    user_id: uid,
+    post_id: r.post_id,
+    saved_at: r.when.saved_at,
+    saved_after: r.when.saved_after,
+    precision: r.when.precision,
+    saved_on: r.when.saved_at.slice(0, 10),
+    source,
+  })), { onConflict: "post_id,saved_on", ignoreDuplicates: true });
+}
 
 async function storeThumb(db: ReturnType<typeof adminClient>, uid: string, code: string, url: string) {
   try {

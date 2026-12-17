@@ -27,8 +27,8 @@ export function SignIn() {
   return (
     <main id="main" className="signin">
       <span className="orb big" aria-hidden="true" />
-      <h1 className="hero-title">Save<span className="grad">Stash</span></h1>
-      <p className="muted">Your saved Instagram posts, sorted into topics you can actually find again.</p>
+      <h1 className="hero-title">Pock<span className="grad">t</span></h1>
+      <p className="muted">Your saved Instagram posts, sorted by topic and date, ready when you need them.</p>
       <form onSubmit={submit} className="card form">
         <h2>{mode === "in" ? "Sign in" : "Create your account"}</h2>
         <label htmlFor="email">Email</label>
@@ -36,7 +36,7 @@ export function SignIn() {
         <label htmlFor="pw">Password</label>
         <input id="pw" type="password" autoComplete={mode === "in" ? "current-password" : "new-password"} minLength={8} required
           value={password} onChange={(e) => setPassword(e.target.value)} aria-describedby="pw-hint" />
-        <p id="pw-hint" className="muted small">At least 8 characters. This is your SaveStash password, not your Instagram one.</p>
+        <p id="pw-hint" className="muted small">At least 8 characters. This is your Pockt password, not your Instagram one.</p>
         {msg && <p role="alert" className={msg.error ? "error" : "ok"}>{msg.text}</p>}
         <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? "Please wait…" : mode === "in" ? "Sign in" : "Create account"}</button>
         <button className="link-btn" type="button" onClick={() => { setMode(mode === "in" ? "up" : "in"); setMsg(null); }}>

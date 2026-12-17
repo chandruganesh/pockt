@@ -1,7 +1,8 @@
 // Demo mode: runs the whole app on sample data when no Supabase project is configured.
 import type { Session } from "@supabase/supabase-js";
 import type { Api } from "./api";
-import type { Kind, Post, Topic } from "./types";
+import { parseDateRange, postInRange, postUndated } from "./dates";
+import type { ChatTopic, Kind, Post, SaveInfo, Topic } from "./types";
 
 const SAMPLE: [Kind, string, string, string, string[]][] = [
   ["reel", "techwithnila", "Prompt engineering tips: give the model a role, examples and an output format.", "Technology/AI/Prompt engineering", ["2026-12-14"]],
@@ -50,14 +51,36 @@ function thumb(kind: Kind, topic: string, i: number): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-const POSTS: Post[] = SAMPLE.map(([kind, username, summary, topic, dates], i) => ({
+// Save dates for the samples: some exact (from the export), some from syncs, a few unknown (first sync).
+const SCHEDULE: (string | null)[] = [
+  "2026-10-03T09:14", "2026-10-07T21:40", "2026-12-15", "2026-10-12T18:05", "2026-11-02", "2026-10-21T07:55",
+  "2026-11-18", "2026-09-14T22:10", null, "2026-11-25", "2026-10-29T13:30", "2026-11-08T08:20",
+  "2026-12-13", "2026-10-16T19:45", "2026-11-11", null, "2026-11-21T10:05", "2026-09-28T23:12",
+  "2026-12-14", "2026-10-24T06:50", null, "2026-11-30", "2026-09-05T17:25", "2026-11-14T12:00",
+];
+function savesFor(i: number): SaveInfo[] {
+  const at = SCHEDULE[i];
+  const list: SaveInfo[] = at === null
+    ? [{ at: "2026-09-01T12:00:00", after: null, precision: "unknown" }]
+    : at.includes("T")
+      ? [{ at: at + ":00", after: null, precision: "exact" }]
+      : [{ at: at + "T12:00:00", after: shift(at, -5) + "T12:00:00", precision: "window" }];
+  if (i === 6) list.unshift({ at: "2026-12-16T12:00:00", after: "2026-12-14T12:00:00", precision: "window" }); // saved again
+  return list;
+}
+function shift(date: string, days: number) {
+  const d = new Date(date + "T12:00:00"); d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+const POSTS: Post[] = SAMPLE.map(([kind, username, summary, topic], i) => ({
   id: `demo-${i}`,
   code: `DEMO${String(i).padStart(4, "0")}xyz`,
   kind,
   username,
   summary,
   topics: [topic],
-  savedDates: [...dates].sort().reverse(),
+  saves: savesFor(i),
   status: "sorted",
   thumbUrl: thumb(kind, topic, i),
 }));
@@ -123,19 +146,20 @@ export const demoApi: Api = {
   async posts(filter = {}) {
     let list = POSTS;
     if (filter.topic) list = list.filter((p) => inTopic(p, filter.topic!));
+    if (filter.range) list = list.filter((p) => postInRange(p, filter.range!));
     if (filter.kind === "videos") list = list.filter((p) => p.kind === "video" || p.kind === "reel");
     else if (filter.kind) list = list.filter((p) => p.kind === filter.kind);
     if (filter.query) {
       const s = filter.query.toLowerCase();
       list = list.filter((p) => p.summary!.toLowerCase().includes(s) || p.username!.includes(s) || p.topics.some((t) => t.toLowerCase().includes(s)));
     }
-    return [...list].sort((a, b) => b.savedDates[0].localeCompare(a.savedDates[0])).slice(0, filter.limit ?? 200);
+    return [...list].sort((a, b) => b.saves[0].at.localeCompare(a.saves[0].at)).slice(0, filter.limit ?? 200);
   },
   async postsByCodes(codes) { return codes.map((c) => POSTS.find((p) => p.code === c)!).filter(Boolean); },
   async stats() {
     const byKind: Record<Kind, number> = { image: 0, carousel: 0, video: 0, reel: 0, post: 0 };
     POSTS.forEach((p) => byKind[p.kind]++);
-    return { total: POSTS.length, pending: 0, sorted: POSTS.length, failed: 0, byKind, lastSync: daysAgo(3) };
+    return { total: POSTS.length, pending: 0, sorted: POSTS.length, failed: 0, byKind, lastSync: "2026-12-16" };
   },
   async importPayload(p, onProgress) {
     const total = p.items.length || 1;
@@ -146,7 +170,39 @@ export const demoApi: Api = {
   async chat(history) {
     await wait(500);
     const last = history[history.length - 1]?.content ?? "";
+    const range = parseDateRange(last);
+    if (range) {
+      // Same behaviour as the live assistant: exact filtering by date, grouped by topic.
+      const words = last.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 3);
+      const topicHit = allTopics().filter((t) => words.some((w) => t.name.toLowerCase().startsWith(w))).map((t) => t.path);
+      const inScope = (p: Post) => !topicHit.length || topicHit.some((t) => inTopic(p, t));
+      const matches = POSTS.filter((p) => inScope(p) && postInRange(p, range));
+      const undated = POSTS.filter((p) => inScope(p) && postUndated(p)).length;
+      return {
+        reply: matches.length
+          ? `You saved ${matches.length} post${matches.length === 1 ? "" : "s"} in that time${topicHit.length ? " on that topic" : ""}. Here they are by topic:`
+          : "I couldn't find anything you saved in that time.",
+        range, undated,
+        topics: groupByTopic(matches, topicHit.length === 1 ? topicHit[0] : null),
+        posts: matches.length <= 12 ? matches : [],
+      };
+    }
     const r = demoChat(last);
-    return { reply: r.reply, topics: r.topics, posts: r.codes.map((c) => POSTS.find((p) => p.code === c)!).slice(0, 12) };
+    return { reply: r.reply, topics: r.topics.map((path) => ({ path })), posts: r.codes.map((c) => POSTS.find((p) => p.code === c)!).slice(0, 12), range: null, undated: 0 };
   },
 };
+
+function groupByTopic(posts: Post[], within: string | null): ChatTopic[] {
+  const base = within ? within.split("/").length : 0;
+  const count = (depth: number) => {
+    const m = new Map<string, number>();
+    for (const p of posts) {
+      const keys = new Set(p.topics.map((t) => t.split("/").slice(0, depth).join("/")));
+      keys.forEach((k) => m.set(k, (m.get(k) ?? 0) + 1));
+    }
+    return m;
+  };
+  let groups = count(base + 1);
+  if (groups.size === 1) groups = count(base + 2);
+  return [...groups.entries()].sort((a, b) => b[1] - a[1]).map(([path, count]) => ({ path, count }));
+}

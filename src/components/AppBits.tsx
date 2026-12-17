@@ -2,9 +2,9 @@ import { useState } from "react";
 import { isStandalone, platform, promptInstall, useCanPromptInstall } from "../lib/pwa";
 import { Icon } from "./Icon";
 
-const DISMISS_KEY = "savestash:install-dismissed";
+const DISMISS_KEY = "pockt:install-dismissed";
 
-/** "Add SaveStash to your home screen": one tap where the browser allows it, clear steps elsewhere. */
+/** "Add Pockt to your home screen": one tap where the browser allows it, clear steps elsewhere. */
 export function InstallCard({ dismissable = true }: { dismissable?: boolean }) {
   const canPrompt = useCanPromptInstall();
   const [hidden, setHidden] = useState(() => {
@@ -17,10 +17,10 @@ export function InstallCard({ dismissable = true }: { dismissable?: boolean }) {
 
   return (
     <section className="card install-card" aria-labelledby="install-h">
-      <h2 id="install-h"><img src="/icon.svg" alt="" width={36} height={36} className="app-icon" />Use SaveStash like an app</h2>
+      <h2 id="install-h"><img src="/icon.svg" alt="" width={36} height={36} className="app-icon" />Use Pockt like an app</h2>
       <p>Add it to your home screen: its own icon, full screen, no browser bars.</p>
       {done ? (
-        <p className="ok" role="status"><Icon name="check" size={18} /> Added. Open SaveStash from your home screen.</p>
+        <p className="ok" role="status"><Icon name="check" size={18} /> Added. Open Pockt from your home screen.</p>
       ) : canPrompt ? (
         <button type="button" className="btn btn-primary" onClick={async () => setDone(await promptInstall())}>
           <Icon name="upload" />Install app

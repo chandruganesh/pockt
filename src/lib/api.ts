@@ -1,8 +1,11 @@
 import { createClient, type Session } from "@supabase/supabase-js";
-import type { ChatMessage, ImportResult, Kind, Post, Stats, SyncPayload, Topic } from "./types";
+import type { ChatMessage, ChatTopic, DateRange, ImportResult, Kind, Post, SaveInfo, Stats, SyncPayload, Topic } from "./types";
+import { ymd } from "./dates";
 import { demoApi } from "./demo";
 
-export type PostFilter = { topic?: string; kind?: Kind | "videos"; query?: string; limit?: number };
+/** range: only posts saved in these dates (posts with an unknown save date are left out). */
+export type PostFilter = { topic?: string; kind?: Kind | "videos"; query?: string; range?: DateRange | null; limit?: number };
+export type ChatReply = { reply: string; topics: ChatTopic[]; posts: Post[]; range: DateRange | null; undated: number };
 
 export interface Api {
   demo: boolean;
@@ -17,7 +20,7 @@ export interface Api {
   stats(): Promise<Stats & { byKind: Record<Kind, number>; lastSync: string | null }>;
   importPayload(p: SyncPayload, onProgress: (done: number, total: number) => void): Promise<ImportResult>;
   sortStep(): Promise<{ sorted: number; remaining: number; rateLimited: boolean }>;
-  chat(history: ChatMessage[]): Promise<{ reply: string; topics: string[]; posts: Post[] }>;
+  chat(history: ChatMessage[]): Promise<ChatReply>;
 }
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -39,9 +42,9 @@ function supabaseApi(url: string, anonKey: string): Api {
   type Row = {
     id: string; code: string; kind: Kind; username: string | null; summary: string | null;
     thumb_path: string | null; status: Post["status"];
-    saves: { saved_on: string }[]; post_topics: { topics: { path: string } | null }[];
+    saves: { saved_at: string; saved_after: string | null; precision: SaveInfo["precision"] }[]; post_topics: { topics: { path: string } | null }[];
   };
-  const SELECT = "id, code, kind, username, summary, thumb_path, status, created_at, saves(saved_on), post_topics(topics(path))";
+  const SELECT = "id, code, kind, username, summary, thumb_path, status, created_at, saves(saved_at, saved_after, precision), post_topics(topics(path))";
 
   async function toPosts(rows: Row[]): Promise<Post[]> {
     const paths = rows.map((r) => r.thumb_path).filter((p): p is string => !!p);
@@ -53,7 +56,8 @@ function supabaseApi(url: string, anonKey: string): Api {
     return rows.map((r) => ({
       id: r.id, code: r.code, kind: r.kind, username: r.username, summary: r.summary, status: r.status,
       thumbUrl: r.thumb_path ? signed.get(r.thumb_path) ?? null : null,
-      savedDates: (r.saves ?? []).map((s) => s.saved_on).sort().reverse(),
+      saves: (r.saves ?? []).map((s) => ({ at: s.saved_at, after: s.saved_after, precision: s.precision }))
+        .sort((a, b) => b.at.localeCompare(a.at)),
       topics: (r.post_topics ?? []).map((pt) => pt.topics?.path).filter((p): p is string => !!p),
     }));
   }
@@ -84,6 +88,15 @@ function supabaseApi(url: string, anonKey: string): Api {
 
     async posts(filter = {}) {
       let q = sb.from("posts").select(SELECT).is("removed_at", null).order("created_at", { ascending: false }).limit(filter.limit ?? 200);
+      if (filter.range) {
+        // Day boundaries in the phone's own time zone.
+        const from = new Date(filter.range.from + "T00:00:00").toISOString();
+        const to = new Date(new Date(filter.range.to + "T00:00:00").getTime() + 86_400_000).toISOString();
+        const { data: hits } = await sb.from("saves").select("post_id").neq("precision", "unknown").gte("saved_at", from).lt("saved_at", to);
+        const ids = [...new Set((hits ?? []).map((h) => h.post_id))];
+        if (!ids.length) return [];
+        q = q.in("id", ids.slice(0, 500));
+      }
       if (filter.kind === "videos") q = q.in("kind", ["video", "reel"]);
       else if (filter.kind) q = q.eq("kind", filter.kind);
       if (filter.topic) {
@@ -113,13 +126,13 @@ function supabaseApi(url: string, anonKey: string): Api {
     async stats() {
       const [{ data, error }, { data: last }] = await Promise.all([
         sb.from("posts").select("kind, status").is("removed_at", null),
-        sb.from("saves").select("saved_on").eq("source", "sync").order("saved_on", { ascending: false }).limit(1),
+        sb.from("saves").select("saved_at").eq("source", "sync").order("saved_at", { ascending: false }).limit(1),
       ]);
       if (error) throw error;
       const byKind: Record<Kind, number> = { image: 0, carousel: 0, video: 0, reel: 0, post: 0 };
       const s = { total: 0, pending: 0, sorted: 0, failed: 0 };
       for (const r of data ?? []) { s.total++; s[r.status as "pending"]++; byKind[r.kind as Kind]++; }
-      return { ...s, byKind, lastSync: last?.[0]?.saved_on ?? null };
+      return { ...s, byKind, lastSync: last?.[0] ? ymd(new Date(last[0].saved_at)) : null };
     },
 
     async importPayload(p, onProgress) {
@@ -130,6 +143,8 @@ function supabaseApi(url: string, anonKey: string): Api {
         const first = i === 0;
         const r = await call<ImportResult>("ingest", {
           source: p.items[0]?.saved ? "export" : "sync",
+          first: p.first,
+          prev: p.prev ?? null,
           items: p.items.slice(i, i + chunk),
           resaved: first ? p.resaved : [],
           removed: first ? p.removed : [],
@@ -143,10 +158,11 @@ function supabaseApi(url: string, anonKey: string): Api {
     sortStep() { return call("classify", {}); },
 
     async chat(history) {
-      const r = await call<{ reply: string; topics: string[]; posts: string[] }>("chat", {
+      const r = await call<{ reply: string; topics: ChatTopic[]; posts: string[]; range: DateRange | null; undated: number }>("chat", {
         messages: history.map((m) => ({ role: m.role, content: m.content })),
+        today: ymd(new Date()),
       });
-      return { reply: r.reply, topics: r.topics, posts: await this.postsByCodes(r.posts) };
+      return { reply: r.reply, topics: r.topics ?? [], posts: await this.postsByCodes(r.posts ?? []), range: r.range ?? null, undated: r.undated ?? 0 };
     },
   };
 }

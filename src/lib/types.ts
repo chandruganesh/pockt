@@ -8,9 +8,14 @@ export type Post = {
   summary: string | null;
   thumbUrl: string | null;
   status: "pending" | "sorted" | "failed";
-  savedDates: string[]; // YYYY-MM-DD, newest first
+  saves: SaveInfo[]; // newest first
   topics: string[]; // paths like "Well-being/Physical/Health/Yoga"
 };
+
+/** When a post was saved, and how sure we are (see supabase/migrations/0001_init.sql). */
+export type SaveInfo = { at: string; after: string | null; precision: "exact" | "window" | "unknown" };
+
+export type DateRange = { from: string; to: string }; // YYYY-MM-DD, inclusive
 
 export type Topic = {
   path: string;
@@ -34,9 +39,10 @@ export type SyncItem = {
 };
 
 export type SyncPayload = {
-  app: "savestash";
+  app: "pockt";
   v: 1;
   at: string;
+  prev?: string | null;
   full: boolean;
   first: boolean;
   items: SyncItem[];
@@ -46,7 +52,15 @@ export type SyncPayload = {
 
 export type Stats = { total: number; pending: number; sorted: number; failed: number };
 
-export type ChatMessage = { role: "user" | "assistant"; content: string; topics?: string[]; posts?: Post[] };
+export type ChatTopic = { path: string; count?: number };
+export type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+  topics?: ChatTopic[];
+  posts?: Post[];
+  range?: DateRange | null;
+  undated?: number; // posts whose save date isn't known, left out of a date search
+};
 
 export type ImportResult = { added: number; upgraded: number; resaved: number; removed: number };
 

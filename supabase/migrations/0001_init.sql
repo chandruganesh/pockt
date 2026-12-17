@@ -1,4 +1,4 @@
--- SaveStash database schema.
+-- Pockt database schema.
 -- Run this once in Supabase → SQL Editor (or with `supabase db push`).
 
 -- One row per saved Instagram post, per user. Media is fetched and sorted once.
@@ -22,14 +22,22 @@ create table if not exists public.posts (
 );
 
 -- One row each time a post was saved. Same post on different dates = several rows.
+-- How exact the date is depends on where it came from:
+--   exact   = Instagram's data export: the real date and time you saved it
+--   window  = a sync: saved after the previous sync (saved_after) and by this sync (saved_at)
+--   unknown = the first sync: saved some time before saved_at
 create table if not exists public.saves (
-  id         uuid primary key default gen_random_uuid(),
-  user_id    uuid not null references auth.users (id) on delete cascade,
-  post_id    uuid not null references public.posts (id) on delete cascade,
-  saved_on   date not null,
-  source     text not null default 'sync',      -- 'sync' or 'export'
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references auth.users (id) on delete cascade,
+  post_id     uuid not null references public.posts (id) on delete cascade,
+  saved_at    timestamptz not null,
+  saved_after timestamptz,
+  precision   text not null default 'window' check (precision in ('exact', 'window', 'unknown')),
+  saved_on    date not null,                    -- saved_at's date, for finding duplicates
+  source      text not null default 'sync',     -- 'sync' or 'export'
   unique (post_id, saved_on)                    -- same post twice on the same date = duplicate, dropped
 );
+create index if not exists saves_user_saved_at on public.saves (user_id, saved_at);
 
 -- Topic tree, stored by path: 'Well-being/Physical/Health/Yoga'.
 create table if not exists public.topics (

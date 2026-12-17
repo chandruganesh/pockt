@@ -26,7 +26,7 @@ export const PRESETS: Preset[] = [
   { id: "paper", name: "Paper", accent: "#111827", accent2: "#6b7280", mode: "light", vibe: "Minimal black and white" },
 ];
 
-const KEY = "savestash:theme";
+const KEY = "pockt:theme";
 const DEFAULT: ThemeSettings = { preset: "aurora", accent: PRESETS[0].accent, accent2: PRESETS[0].accent2, mode: "dark", effects: true };
 
 let settings: ThemeSettings = load();
@@ -114,7 +114,7 @@ export function applyTheme() {
   root.dataset.effects = settings.effects ? "on" : "off";
   document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", vars["--bg"]));
   // Saved so index.html can paint the right background before the app loads (no white flash).
-  try { localStorage.setItem("savestash:theme-bg", vars["--bg"]); } catch { /* ignore */ }
+  try { localStorage.setItem("pockt:theme-bg", vars["--bg"]); } catch { /* ignore */ }
 }
 
 window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => { if (settings.mode === "auto") applyTheme(); });

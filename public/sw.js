@@ -1,6 +1,6 @@
-// SaveStash service worker: opens fast and works on a weak connection.
+// Pockt service worker: opens fast and works on a weak connection.
 // Caches only the app's own files. Your posts and thumbnails come from the cloud.
-const CACHE = "savestash-shell-v3";
+const CACHE = "pockt-shell-v3";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/icon-180.png"];
 
 self.addEventListener("install", (e) => {

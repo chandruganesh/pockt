@@ -2,10 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { PostCard } from "../components/PostCard";
 import { api } from "../lib/api";
-import { topicName, type ChatMessage, type Topic } from "../lib/types";
+import { describeRange } from "../lib/dates";
+import { topicName, type ChatMessage, type DateRange, type Topic } from "../lib/types";
 
-const STARTERS = ["Is there anything about learning?", "What did I save about health?", "Show me workout reels", "Anything on AI?"];
-const STORE = "savestash:chat";
+const STARTERS = [
+  "Is there anything about learning?",
+  "List all my saves between 1st October 2026 and November 2026",
+  "What did I save about health last month?",
+  "Show me workout reels",
+];
+const STORE = "pockt:chat";
 
 export function Chat() {
   const [messages, setMessages] = useState<ChatMessage[]>(() => {
@@ -31,7 +37,7 @@ export function Chat() {
     setBusy(true);
     try {
       const r = await api.chat(next);
-      setMessages([...next, { role: "assistant", content: r.reply, topics: r.topics, posts: r.posts }]);
+      setMessages([...next, { role: "assistant", content: r.reply, topics: r.topics, posts: r.posts, range: r.range, undated: r.undated }]);
     } catch (e) {
       setMessages([...next, { role: "assistant", content: `Sorry, I couldn't answer that. ${e instanceof Error ? e.message : ""}` }]);
     } finally {
@@ -39,20 +45,36 @@ export function Chat() {
     }
   }
 
-  // Tapping a topic doesn't need the AI: show its sub-topics, or its posts.
-  async function openTopic(path: string) {
-    const subs = topics.filter((t) => t.parentPath === path && t.count > 0);
-    const user: ChatMessage = { role: "user", content: topicName(path) };
-    if (subs.length > 1) {
-      setMessages((m) => [...m, user, { role: "assistant", content: `What about ${topicName(path)}?`, topics: [...subs.map((s) => s.path), `${path}|all`] }]);
-      return;
-    }
+  // Tapping a topic doesn't need the AI: show its sub-topics, or its posts. A date range carries over.
+  async function openTopic(path: string, range: DateRange | null = null) {
     const realPath = path.replace(/\|all$/, "");
-    const posts = await api.posts({ topic: realPath, limit: 30 });
+    const user: ChatMessage = { role: "user", content: topicName(realPath) };
+    if (!path.endsWith("|all")) {
+      const subs = topics.filter((t) => t.parentPath === path && t.count > 0);
+      if (subs.length > 1) {
+        let chips = subs.map((s) => ({ path: s.path, count: s.count as number | undefined }));
+        if (range) {
+          // Only sub-topics that have saves in the range, with counts for the range.
+          const inRange = await api.posts({ topic: path, range, limit: 500 });
+          chips = subs
+            .map((s) => ({ path: s.path, count: inRange.filter((p) => p.topics.some((t) => t === s.path || t.startsWith(s.path + "/"))).length }))
+            .filter((c) => c.count > 0);
+        }
+        if (chips.length > 1) {
+          setMessages((m) => [...m, user, { role: "assistant", content: `What about ${topicName(path)}?`, topics: [...chips, { path: `${path}|all` }], range }]);
+          return;
+        }
+      }
+    }
+    const posts = await api.posts({ topic: realPath, range, limit: 30 });
+    const when = range ? ` saved ${describeRange(range)}` : "";
+    const tap = posts.length === 1 ? "Tap it" : "Tap one";
     setMessages((m) => [...m, user, {
       role: "assistant",
-      content: posts.length ? `Here ${posts.length === 1 ? "is 1 post" : `are ${posts.length} posts`} about ${topicName(realPath)}. Tap one to open it in Instagram.` : "Nothing saved there yet.",
-      posts,
+      content: posts.length
+        ? `Here ${posts.length === 1 ? "is 1 post" : `are ${posts.length} posts`} about ${topicName(realPath)}${when}. ${tap} to open it in Instagram.`
+        : `Nothing about ${topicName(realPath)}${when}.`,
+      posts, range,
     }]);
   }
 
@@ -60,7 +82,7 @@ export function Chat() {
     <div className="chat">
       <header className="page-head">
         <span className="orb big" aria-hidden="true" />
-        <h1>Ask your <span className="grad">stash</span></h1>
+        <h1>Ask your <span className="grad">Pockt</span></h1>
         <p className="muted">Ask in your own words. Tap a topic to narrow down, then a post to open it in Instagram.</p>
       </header>
 
@@ -74,12 +96,23 @@ export function Chat() {
         {messages.map((m, i) => (
           <div key={i} className={`msg msg-${m.role}`}>
             {m.role === "assistant" && <span className="orb" aria-hidden="true" />}
-            <p className="bubble"><span className="sr-only">{m.role === "user" ? "You: " : "SaveStash: "}</span>{m.content}</p>
+            <div className="bubble">
+              {m.range && <p className="range-head"><Icon name="calendar" size={13} />{describeRange(m.range)}</p>}
+              <p><span className="sr-only">{m.role === "user" ? "You: " : "Pockt: "}</span>{m.content}</p>
+              {!!m.undated && (
+                <p className="note">
+                  {m.undated} more {m.undated === 1 ? "post was" : "posts were"} saved before your first sync, so the exact date isn't known.
+                  Upload your Instagram export once (Sync → Instagram export) to fill in exact dates.
+                </p>
+              )}
+            </div>
             {m.topics && m.topics.length > 0 && (
               <div className="chip-row">
                 {m.topics.map((t) => (
-                  <button key={t} type="button" className="chip" onClick={() => openTopic(t)}>
-                    {t.endsWith("|all") ? `All of ${topicName(t.slice(0, -4))}` : topicName(t)}
+                  <button key={t.path} type="button" className="chip" onClick={() => openTopic(t.path, m.range ?? null)}
+                    aria-label={t.count != null ? `${topicName(t.path.replace(/\|all$/, ""))}, ${t.count} post${t.count === 1 ? "" : "s"}` : undefined}>
+                    {t.path.endsWith("|all") ? `All of ${topicName(t.path.slice(0, -4))}` : topicName(t.path)}
+                    {t.count != null && <span className="chip-count" aria-hidden="true">{t.count}</span>}
                   </button>
                 ))}
               </div>
@@ -93,7 +126,7 @@ export function Chat() {
 
       <form className="composer" onSubmit={(e) => { e.preventDefault(); ask(text); }}>
         <label htmlFor="ask" className="sr-only">Ask about your saved posts</label>
-        <input id="ask" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. anything about yoga?" autoComplete="off" enterKeyHint="send" />
+        <input id="ask" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. yoga saves from October?" autoComplete="off" enterKeyHint="send" />
         <button type="submit" className="btn btn-primary btn-icon" disabled={!text.trim() || busy} aria-label="Send">
           <Icon name="send" size={20} />
         </button>

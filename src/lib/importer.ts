@@ -32,7 +32,7 @@ export function parseImportText(text: string): SyncPayload {
   } catch {
     throw new ImportError("That doesn't look like sync data. Run the sync shortcut on instagram.com, then try again.");
   }
-  if (data && typeof data === "object" && (data as SyncPayload).app === "savestash") return data as SyncPayload;
+  if (data && typeof data === "object" && (data as SyncPayload).app === "pockt") return data as SyncPayload;
   const items = itemsFromExport(data);
   if (!items.length) throw new ImportError("No saved posts found in that file.");
   return fromExport(items);
@@ -47,7 +47,7 @@ function fromExport(items: SyncItem[]): SyncPayload {
     seen.add(key);
     return true;
   });
-  return { app: "savestash", v: 1, at: new Date().toISOString(), full: false, first: false, items: unique, resaved: [], removed: [] };
+  return { app: "pockt", v: 1, at: new Date().toISOString(), full: false, first: false, items: unique, resaved: [], removed: [] };
 }
 
 /** Walks Instagram's export JSON and pulls out every saved post link, its creator and when it was saved. */

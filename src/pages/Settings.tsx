@@ -22,14 +22,14 @@ export function Settings({ session }: { session: Session | null }) {
       </section>
 
       {isStandalone()
-        ? <section className="card"><h2>Home-screen app</h2><p className="ok">You're using SaveStash as an app.</p></section>
+        ? <section className="card"><h2>Home-screen app</h2><p className="ok">You're using Pockt as an app.</p></section>
         : <InstallCard dismissable={false} />}
 
       <section className="card" aria-labelledby="know-h">
         <h2 id="know-h">Good to know</h2>
         <ul className="plain-list">
           <li><b>Instagram's rules:</b> automated access to Instagram goes against its terms, even for your own data. The shortcut reads slowly and only your own Saved list, but a small risk of warnings or temporary limits remains.</li>
-          <li><b>Your login stays with Instagram.</b> SaveStash never sees your Instagram password.</li>
+          <li><b>Your login stays with Instagram.</b> Pockt never sees your Instagram password.</li>
           <li><b>What's sent for sorting:</b> post links, captions and temporary copies of images and videos go to our server and Google's Gemini AI (free tier), which may use them to improve Google's products. Full images and videos are deleted after sorting; only a small thumbnail is kept.</li>
           <li><b>Private accounts:</b> posts from private accounts sync only while you still follow them.</li>
           <li><b>If sync stops working,</b> Instagram may have changed its site. Use the export upload until the shortcut is updated.</li>

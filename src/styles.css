@@ -1,4 +1,4 @@
-/* SaveStash: futuristic, clean, themeable.
+/* Pockt: futuristic, clean, themeable.
    Every colour comes from variables set by src/lib/theme.ts. These defaults match the "Aurora" theme. */
 :root {
   --accent: #3cf0c0;
@@ -335,6 +335,8 @@ html[data-effects="on"] .orb.big, .orb.thinking { animation: breathe 3.2s ease-i
 .bubble { max-width: 86%; padding: 12px 16px; border-radius: 20px; line-height: 1.45; }
 .msg-user .bubble { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-ink); border-color: transparent; border-bottom-right-radius: 6px; font-weight: 550; }
 .msg-assistant .bubble { border-top-left-radius: 6px; }
+.bubble > p { margin: 0; }
+.bubble > p + p { margin-top: 8px; }
 .msg .post-list { width: 100%; margin-top: 0; }
 .typing { color: var(--muted); }
 .composer {
@@ -430,3 +432,21 @@ html[data-mode="light"] .post:hover, html[data-mode="light"] .composer { box-sha
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* ---------- Date filter ---------- */
+.date-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 16px; }
+.date-select select, .date-custom input {
+  font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong);
+  border-radius: 999px; padding: 9px 14px; min-height: 44px;
+}
+.date-select select { padding-right: 34px; appearance: none; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.date-custom { display: flex; flex-wrap: wrap; gap: 8px; }
+.date-custom label { display: flex; align-items: center; gap: 6px; font-size: 0.9rem; color: var(--muted); }
+.date-custom input { border-radius: 12px; color-scheme: var(--scheme); }
+.date-filter .small { width: 100%; margin: 0; font-size: 0.85rem; }
+.range-head { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--accent-text); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 999px; padding: 4px 10px; margin: 0 0 6px; }
+.chip .chip-count { margin-left: 6px; font-size: 0.78rem; opacity: 0.75; font-variant-numeric: tabular-nums; }
+.note { font-size: 0.85rem; color: var(--muted); margin: 6px 0 0; max-width: 34em; }

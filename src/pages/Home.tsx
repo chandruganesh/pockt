@@ -58,7 +58,7 @@ export function Home() {
           <p className="eyebrow">{greeting()}</p>
           <a className="icon-btn" href="#/settings" aria-label="Change theme"><Icon name="palette" size={20} /></a>
         </div>
-        <h1 className="hero-title">Your <span className="grad">stash</span></h1>
+        <h1 className="hero-title">Your <span className="grad">Pockt</span></h1>
         {stats && (
           <dl className="hero-stats">
             <div><dt>Saved</dt><dd>{stats.total}</dd></div>
@@ -143,7 +143,7 @@ export function Home() {
 function Onboarding() {
   return (
     <section className="card onboarding" aria-labelledby="start-h">
-      <h2 id="start-h">Let's fill your stash</h2>
+      <h2 id="start-h">Let's fill your Pockt</h2>
       <ol className="steps">
         <li className="done"><span className="step-dot"><Icon name="check" size={16} /></span>Create your account</li>
         <li><span className="step-dot">2</span>Pick a look you like in <a href="#/settings">Settings</a></li>
