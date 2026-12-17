@@ -568,6 +568,14 @@ html[data-mode="light"] .post:hover, html[data-mode="light"] .composer { box-sha
 .legend li { display: inline-flex; align-items: center; gap: 6px; }
 .legend .key { flex: none; width: 12px; height: 12px; border-radius: 3px; }
 
+.ai-cost { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
+.ai-cost .dash-big span { font-size: 2.4rem; }
+.cost-list { margin: 4px 0 0; display: flex; flex-direction: column; gap: 8px; }
+.cost-list div { display: grid; grid-template-columns: minmax(7.5em, auto) 1fr; gap: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.cost-list dt { color: var(--muted); font-size: 0.85rem; }
+.cost-list dd { margin: 0; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+@media (max-width: 420px) { .cost-list div { grid-template-columns: 1fr; gap: 2px; } }
+
 .chart-card { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
 .chart-title { margin: 0; font-family: var(--display); font-size: 1.1rem; }
 .chart-caption { margin: 0; color: var(--muted); font-size: 0.9rem; min-height: 1.4em; font-variant-numeric: tabular-nums; }

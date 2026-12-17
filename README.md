@@ -36,9 +36,13 @@ Everyone who uses your Pockt shares your free plans:
 
 - **Gemini** allows a limited number of AI requests per day. Pockt uses Flash-Lite and sorts 10
   posts per request, so the free plan sorts roughly 5,000 posts a day. Newest saves go first; the
-  rest wait in a queue. Check the current limits in Google AI Studio. To sort a big backlog faster,
-  add prepaid credit to the Gemini API key (about $2–4 per 25,000 posts) and set the function
-  secret `GEMINI_DELAY_MS` to `500`.
+  rest wait in a queue. Check the current limits in Google AI Studio.
+- **Paid Gemini (optional).** Add prepaid credit to the Google project that owns the API key
+  (AI Studio, Billing; minimum $5). Nothing else to change: within 30 minutes Pockt notices the
+  key can make Batch jobs and sends big backlogs as half-price batches (results usually within a
+  few hours), while new saves still go one by one. Pictures are sent at low resolution (the
+  thumbnails are small anyway), which costs a quarter of the default. The Sorting page shows what
+  has been spent and what the rest of the backlog should cost, from Google's own token counts.
 - **Supabase** (free plan) includes 500 MB of database and 1 GB of file storage (thumbnails are
   about 30 KB each), and pauses after a week with no activity.
 
@@ -95,7 +99,9 @@ supabase functions deploy classify --no-verify-jwt
 
 Optional settings (`supabase secrets set NAME=value`):
 - `GEMINI_MODEL` (optional): tried first; otherwise Pockt uses the newest Flash-Lite model that answers.
-- `GEMINI_DELAY_MS` (default `4500`): pause between requests; lower it on a paid plan.
+- `GEMINI_DELAY_MS` (default `4500`): pause between requests on the free plan (paid keys use 0.3 s).
+- `GEMINI_PLAN` (`paid` or `free`): skip the automatic plan check.
+- `GEMINI_IMAGE_RESOLUTION` (`default`): send pictures at Google's default resolution (4× the cost).
 - `CLASSIFY_GROUP` (default `10`): posts sorted per request.
 
 ### 4. Keep sorting in the background (optional, recommended)

@@ -3,10 +3,20 @@ import { PostRow } from "../components/Library";
 import { api } from "../lib/api";
 import { topicHref } from "../lib/router";
 import { useSorting } from "../lib/sorting";
-import { KIND_LABEL, type Post, type SortingOverview, type Topic } from "../lib/types";
+import { type AiPlan, type AiSpend, KIND_LABEL, type Post, type SortingOverview, type Topic } from "../lib/types";
 
 /** Roughly what the free Gemini plan sorts in a day (Flash-Lite, 10 posts per request). */
 export const FREE_POSTS_PER_DAY = 5000;
+
+/** How long the rest takes, by plan. Paid keys sort big backlogs in half-price batches. */
+export function etaText(waiting: number, plan: AiPlan | null | undefined): string {
+  if (!waiting) return "Everything is sorted.";
+  if (plan === "paid") return "On your paid plan the rest is sorted in half-price batches, usually within a day.";
+  const days = waiting / FREE_POSTS_PER_DAY;
+  return days < 1 ? "The rest should be done within a day on the free plan." : `About ${Math.ceil(days)} days to go on the free plan.`;
+}
+
+const money = (n: number) => (n > 0 && n < 0.01 ? "under $0.01" : `$${n.toFixed(2)}`);
 
 const fmt = (n: number) => n.toLocaleString();
 const dayLabel = (d: string, opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" }) =>
@@ -20,13 +30,15 @@ export function SortingPage() {
   const [topics, setTopics] = useState<Topic[]>([]);
   const [recent, setRecent] = useState<Post[] | null>(null);
   const [error, setError] = useState(false);
+  const [spend, setSpend] = useState<AiSpend | null>(null);
   const sorting = useSorting();
 
   useEffect(() => {
     api.sortingOverview().then(setO).catch(() => setError(true));
+    api.aiSpend().then(setSpend).catch(() => {});
     api.topics().then(setTopics).catch(() => {});
     api.posts({ status: "sorted", sort: "sorted_desc", limit: 8 }).then(setRecent).catch(() => setRecent([]));
-  }, [sorting.sorted]);
+  }, [sorting.sorted, sorting.queued]);
 
   const crumbs = <nav aria-label="Breadcrumb" className="crumbs"><ol><li><a href="#/">Home</a></li><li><span aria-current="page">Sorting</span></li></ol></nav>;
   if (error && !o) return <>{crumbs}<p className="notice" role="alert">Couldn't load sorting progress. Check your connection and try again.</p></>;
@@ -35,8 +47,8 @@ export function SortingPage() {
   const waiting = o.pending;
   const pct = o.total ? (o.sorted / o.total) * 100 : 0;
   const pctText = !o.sorted ? "0%" : pct < 1 ? "<1%" : `${Math.floor(pct)}%`;
-  const days = waiting / FREE_POSTS_PER_DAY;
-  const eta = !waiting ? "Everything is sorted." : days < 1 ? "The rest should be done within a day on the free plan." : `About ${Math.ceil(days)} days to go on the free plan.`;
+  const plan = sorting.plan !== "unknown" ? sorting.plan : spend?.plan;
+  const eta = etaText(waiting, plan);
   const roots = topics.filter((t) => t.depth === 1 && t.count > 0).sort((a, b) => b.count - a.count);
 
   return (
@@ -58,12 +70,15 @@ export function SortingPage() {
         </div>
         <Legend items={[["sorted", "Sorted"], ["waiting", "Waiting"], ...(o.failed ? [["failed", "Couldn't sort"] as [string, string]] : [])]} />
         <p className="dash-note">
-          {sorting.running ? (sorting.waiting ? "Pausing for the AI's free limit, then continuing. " : "Sorting right now. ") : waiting ? "Sorting runs by itself every few minutes, even with the app closed. " : ""}
+          {sorting.running
+            ? (sorting.waiting ? (plan === "paid" ? "Google is busy; continuing shortly. " : "Pausing for the AI's free limit, then continuing. ") : "Sorting right now. ")
+            : waiting ? "Sorting runs by itself every few minutes, even with the app closed. " : ""}
           {eta}
           {o.failed > 0 && ` ${fmt(o.failed)} post${o.failed === 1 ? "" : "s"} couldn't be sorted after 3 tries, usually because the picture had expired. They stay in your library.`}
         </p>
       </section>
 
+      {spend && <AiCost s={spend} waiting={waiting} plan={plan ?? "unknown"} />}
       <PerDay o={o} />
       <Stacked
         id="type-h" title="By type" sub="How much of each type is sorted."
@@ -84,6 +99,52 @@ export function SortingPage() {
             ))}</ul>}
       </section>
     </>
+  );
+}
+
+/** What the AI costs: the plan, money spent, the estimate for the rest, and batches waiting at Google. */
+function AiCost({ s, waiting, plan }: { s: AiSpend; waiting: number; plan: AiPlan }) {
+  const rest = s.batch_per_post != null ? s.batch_per_post * Math.max(0, waiting) : null;
+  const per1000 = s.batch_per_post != null ? s.batch_per_post * 1000 : null;
+  const sentAgo = s.oldest_batch ? Math.max(1, Math.round((Date.now() - Date.parse(s.oldest_batch)) / 60_000)) : 0;
+  const ago = sentAgo < 60 ? `${sentAgo} min` : `${Math.round(sentAgo / 60)} h`;
+  return (
+    <section className="card ai-cost" aria-labelledby="cost-h">
+      <h2 id="cost-h" className="chart-title">AI cost</h2>
+      {plan === "paid" ? (
+        <>
+          <p className="dash-big"><span>{money(s.spent)}</span> spent</p>
+          <p className="dash-sub">on {fmt(s.posts)} posts · {money(s.spent_today)} today</p>
+        </>
+      ) : (
+        <>
+          <p className="dash-big"><span>$0</span> {plan === "free" ? "free plan" : ""}</p>
+          <p className="dash-sub">{plan === "free" ? "Your Gemini key is on the free plan, so sorting costs nothing." : "Checking your Gemini plan…"}</p>
+        </>
+      )}
+      <dl className="cost-list">
+        {plan === "paid" && <div><dt>Mode</dt><dd>Paid plan · big backlogs go in batches at half price</dd></div>}
+        {per1000 != null && <div><dt>Per 1,000 posts</dt><dd>about {money(per1000)} in batches, {money(per1000 * 2)} one by one</dd></div>}
+        {rest != null && waiting > 0 && (
+          <div><dt>{plan === "paid" ? "Rest of the backlog" : "If you add credit"}</dt>
+            <dd>{fmt(waiting)} posts would cost about {money(rest)} in batches</dd></div>
+        )}
+        {s.queued > 0 && (
+          <div><dt>At Google now</dt>
+            <dd>{fmt(s.queued)} posts in {s.batches} batch{s.batches === 1 ? "" : "es"}, sent {ago} ago. Results usually arrive within a few hours.</dd></div>
+        )}
+      </dl>
+      {s.problem && (
+        <p className="notice" role="status">
+          Gemini said: {s.problem}
+          {s.problem_at && <span className="muted"> ({new Date(s.problem_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })})</span>}
+        </p>
+      )}
+      {plan === "free" && s.plan_note && (
+        <details className="chart-table"><summary>Why the free plan?</summary><p className="muted">Google refused a batch job, which only paid keys can make: {s.plan_note} Pockt checks again every 30 minutes.</p></details>
+      )}
+      {per1000 == null && <p className="chart-note">The estimate appears after the next few posts are sorted.</p>}
+    </section>
   );
 }
 

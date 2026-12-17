@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { InstallCard, SyncStatus } from "../components/AppBits";
 import { FREE_POSTS_PER_DAY } from "./Sorting";
+import type { AiPlan } from "../lib/types";
 import { Icon } from "../components/Icon";
 import { PostList } from "../components/PostCard";
 import { api } from "../lib/api";
@@ -105,7 +106,7 @@ export function Home() {
           {(sorting.running || (stats && stats.pending > 0)) && (
             <div className="notice pulse" role="status">
               <strong>{sorting.waiting ? "Pausing for the AI's limit, then continuing…" : "Sorting your posts into topics…"}</strong>
-              <span>{sortingLine(stats, sorting.remaining)}</span>
+              <span>{sortingLine(stats, sorting.remaining, sorting.plan)}</span>
             </div>
           )}
           {stats && stats.total > 0 && <SyncStatus lastSync={stats.lastSync} />}
@@ -177,13 +178,14 @@ function Onboarding() {
 
 // Free Gemini (Flash-Lite): about 500 requests a day × 10 posts each.
 
-function sortingLine(stats: { total: number; pending: number; sorted: number } | null, remaining: number): string {
+function sortingLine(stats: { total: number; pending: number; sorted: number } | null, remaining: number, plan: AiPlan): string {
   const left = remaining || stats?.pending || 0;
   if (!stats || !stats.total) return `${left.toLocaleString()} left. You can keep browsing.`;
   const done = stats.total - left;
   const pct = Math.floor((done / stats.total) * 100);
   const days = left / FREE_POSTS_PER_DAY;
-  const eta = left < 300 ? "" : days < 1 ? " Done within a day on the free plan." : ` About ${Math.ceil(days)} days on the free plan.`;
+  const eta = left < 300 ? "" : plan === "paid" ? " Paid plan: usually done within a day."
+    : days < 1 ? " Done within a day on the free plan." : ` About ${Math.ceil(days)} days on the free plan.`;
   return `${done.toLocaleString()} of ${stats.total.toLocaleString()} sorted (${pct}%). Newest saves go first.${eta} You can browse everything meanwhile.`;
 }
 

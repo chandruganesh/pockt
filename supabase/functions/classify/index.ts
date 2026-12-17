@@ -1,15 +1,34 @@
 // Sorts pending posts into the topic tree with Gemini.
 // Called by the web app while it's open, and by a scheduled job in the background.
-// Sends several posts per AI request (their small thumbnails), newest saves first,
-// paced to stay inside Gemini's free tier.
+// Sends several posts per AI request (their small thumbnails), newest saves first.
+//
+// Free key: direct requests, paced to stay inside the free limits.
+// Paid key: a big backlog goes to Google as Batch jobs (half price, results usually within hours),
+// and direct requests handle the trickle of new saves quickly.
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { adminClient, corsHeaders, isServiceCall, json, sleep, userIdFrom } from "../_shared/common.ts";
-import { GEMINI_DELAY_MS, generateJson, type Part, RateLimited, SEED_TOPICS } from "../_shared/gemini.ts";
+import {
+  batchUsage, buildRequest, createBatch, deleteBatch, GEMINI_DELAY_MS, GeminiError, generateJson, getBatch,
+  PAID_DELAY_MS, type Part, PLAN_OVERRIDE, RateLimited, SEED_TOPICS, answerFrom,
+} from "../_shared/gemini.ts";
+import { logUsage, noteProblem, type Plan, readPlan, savePlan } from "../_shared/plan.ts";
 
-const GROUP = Number(Deno.env.get("CLASSIFY_GROUP") ?? "10");        // posts per AI request
-const REQUESTS = Number(Deno.env.get("CLASSIFY_REQUESTS") ?? "4");   // AI requests per call
+type Db = ReturnType<typeof adminClient>;
+
+const GROUP = Number(Deno.env.get("CLASSIFY_GROUP") ?? "10");        // posts per direct AI request
+const REQUESTS = Number(Deno.env.get("CLASSIFY_REQUESTS") ?? "4");   // direct AI requests per call (free key)
+const PAID_REQUESTS = 16;                                             // ...and on a paid key
+const BATCH_GROUP = 20;            // posts per request inside a batch (fewer repeats of the topic list)
+const BATCH_MIN = 100;             // a backlog this big goes to batches on a paid key
+const BATCH_MAX_POSTS = 800;
+const BATCH_MAX_BYTES = 14_000_000; // Google takes up to 20 MB of inline requests
+const MAX_RUNNING = 3;             // batches waiting at Google at once
+const PLAN_RECHECK_MS = 30 * 60_000;
+const BATCH_GIVE_UP_MS = 72 * 3600_000;
 const MAX_DEPTH = 5;
-const TIME_BUDGET_MS = 110_000; // stop starting new requests before the function's time limit
+const TIME_BUDGET_MS = 110_000; // stop starting new work before the function's time limit
+const SYSTEM = "You organise a person's saved social media posts into a tidy, consistent topic tree.";
+const COLUMNS = "id,user_id,code,kind,username,caption,thumb_path,attempts,has_media,media";
 
 type Post = {
   id: string; user_id: string; code: string; kind: string; username: string | null;
@@ -17,6 +36,10 @@ type Post = {
   media: { img?: string[]; th?: string | null };
 };
 type Answer = { posts: { code: string; summary: string; topics: string[] }[] };
+type BatchRow = {
+  name: string; user_id: string; model: string; groups: string[][]; state: "running" | "ready";
+  results: ({ answer: Answer } | { error: string })[] | null; applied: number; created_at: string;
+};
 
 const SCHEMA = {
   type: "OBJECT",
@@ -44,68 +67,278 @@ Deno.serve(async (req) => {
   if (!service && !uid) return json({ error: "Please sign in again." }, 401);
 
   const started = Date.now();
+  const timeLeft = () => TIME_BUDGET_MS - (Date.now() - started);
   const db = adminClient();
-  let q = db.from("posts").select("id,user_id,code,kind,username,caption,thumb_path,attempts,has_media,media")
-    .eq("status", "pending").lt("attempts", 3)
-    .order("priority", { ascending: false }).order("created_at", { ascending: true })
-    .limit(GROUP * REQUESTS);
-  if (uid) q = q.eq("user_id", uid);
-  const { data: posts, error } = await q;
-  if (error) return json({ error: error.message }, 500);
-
-  // Each request holds posts of one person only (their own topic tree).
-  const groups: Post[][] = [];
-  const byUser = new Map<string, Post[]>();
-  for (const p of posts as Post[]) byUser.set(p.user_id, [...(byUser.get(p.user_id) ?? []), p]);
-  for (const list of byUser.values()) for (let i = 0; i < list.length; i += GROUP) groups.push(list.slice(i, i + GROUP));
-
+  let plan = await readPlan(db);
   let sorted = 0, rateLimited = false;
-  const pathsByUser = new Map<string, string[]>();
-  for (const [i, group] of groups.entries()) {
-    if (Date.now() - started > TIME_BUDGET_MS) break;
-    if (i > 0) await sleep(GEMINI_DELAY_MS);
-    const userId = group[0].user_id;
+  const topics = new Map<string, TopicCache>();
+
+  // 1. Finished batches: file their posts.
+  try {
+    sorted += await collectBatches(db, uid, topics, timeLeft);
+  } catch (e) {
+    if (e instanceof RateLimited) rateLimited = true;
+    else console.error("collect:", errText(e));
+  }
+
+  // 2. A big backlog goes to Google as half-price batches, when the key is on a paid plan.
+  const { data: backlog } = await db.rpc("backlog_users", { p_min: BATCH_MIN });
+  const bigBacklog = ((backlog ?? []) as { user_id: string }[]).map((r) => r.user_id).filter((u) => !uid || u === uid);
+  for (const userId of bigBacklog) {
+    if (timeLeft() < 60_000) break;
+    if (plan.mode !== "paid") {
+      if (PLAN_OVERRIDE === "free" || Date.now() - plan.checkedAt < PLAN_RECHECK_MS) break;
+      plan = await checkPlan(db, plan);
+      if (plan.mode !== "paid") break;
+    }
+    const { count: running } = await db.from("ai_batches").select("name", { count: "exact", head: true }).in("state", ["running", "ready"]);
+    if ((running ?? 0) >= MAX_RUNNING) break;
     try {
-      if (!pathsByUser.has(userId)) {
-        const { data } = await db.from("topics").select("path").eq("user_id", userId);
-        pathsByUser.set(userId, (data ?? []).map((t) => t.path.replaceAll("/", " / ")));
-      }
-      const known = pathsByUser.get(userId)!;
-      const answer = await classifyGroup(db, group, known);
-      const byCode = new Map(answer.posts.map((a) => [a.code.trim(), a]));
-      for (const post of group) {
-        const a = byCode.get(post.code);
-        const paths = a ? normalisePaths(a.topics) : [];
-        if (!a || !paths.length) { await failed(db, post); continue; }
-        const topicIds: string[] = [];
-        for (const path of paths) topicIds.push(await ensureTopic(db, userId, path, known));
-        await db.from("post_topics").delete().eq("post_id", post.id);
-        await db.from("post_topics").insert(topicIds.map((topic_id) => ({ post_id: post.id, topic_id, user_id: userId })));
-        await db.from("posts").update({
-          status: "sorted", sorted_at: new Date().toISOString(),
-          summary: Array.from((a.summary ?? "").replace(/\u0000/g, "")).slice(0, 300).join(""), media: {}, attempts: post.attempts + 1,
-        }).eq("id", post.id);
-        sorted++;
-      }
+      await sendBatch(db, userId, await topicsOf(db, userId, topics));
     } catch (e) {
-      if (e instanceof RateLimited) { rateLimited = true; break; }
-      console.error(e instanceof Error ? e.message : e);
-      for (const post of group) await failed(db, post);
+      const message = errText(e);
+      console.error("batch:", message);
+      await noteProblem(db, `Couldn't start a batch: ${message}`);
+      // Refused outright (for example, the credit ran out): check the plan again later.
+      if (!PLAN_OVERRIDE && (e instanceof RateLimited || (e instanceof GeminiError && e.status < 500))) {
+        await savePlan(db, "free", message);
+        plan = { mode: "free", checkedAt: Date.now() };
+      }
+      break;
+    }
+  }
+
+  // 3. Direct requests: everything on a free key; on a paid key, people without a big backlog (new saves).
+  const paid = plan.mode === "paid";
+  const skip = paid ? new Set(bigBacklog) : new Set<string>();
+  if (!(uid && skip.has(uid))) {
+    let q = db.from("posts").select(COLUMNS)
+      .eq("status", "pending").lt("attempts", 3).is("batch_name", null)
+      .order("priority", { ascending: false }).order("created_at", { ascending: true })
+      .limit(GROUP * (paid ? PAID_REQUESTS : REQUESTS));
+    if (uid) q = q.eq("user_id", uid);
+    else if (skip.size) q = q.not("user_id", "in", `(${[...skip].join(",")})`);
+    const { data: posts, error } = await q;
+    if (error) return json({ error: error.message }, 500);
+
+    // Each request holds posts of one person only (their own topic tree).
+    const groups: Post[][] = [];
+    const byUser = new Map<string, Post[]>();
+    for (const p of posts as Post[]) byUser.set(p.user_id, [...(byUser.get(p.user_id) ?? []), p]);
+    for (const list of byUser.values()) for (let i = 0; i < list.length; i += GROUP) groups.push(list.slice(i, i + GROUP));
+
+    for (const [i, group] of groups.entries()) {
+      if (timeLeft() < 15_000) break;
+      if (i > 0) await sleep(paid ? PAID_DELAY_MS : GEMINI_DELAY_MS);
+      const userId = group[0].user_id;
+      try {
+        const cache = await topicsOf(db, userId, topics);
+        const parts = await partsFor(db, group, cache.known);
+        const { answer, usage } = await generateJson<Answer>(parts, SCHEMA, SYSTEM);
+        await logUsage(db, userId, usage, group.length, paid ? "paid" : "free");
+        sorted += await applyAnswer(db, group, answer, cache);
+      } catch (e) {
+        const message = errText(e);
+        if (e instanceof RateLimited) {
+          rateLimited = true;
+          if (paid) await noteProblem(db, message); // on a paid key this usually means the credit ran out
+          break;
+        }
+        console.error(message);
+        await noteProblem(db, message);
+        // Key, billing or Google-side trouble isn't the posts' fault: stop and try again later.
+        if (!(e instanceof GeminiError) || e.status === 401 || e.status === 403 || e.status >= 500) break;
+        for (const post of group) await failed(db, post);
+      }
     }
   }
 
   let remainingQ = db.from("posts").select("id", { count: "exact", head: true }).eq("status", "pending").lt("attempts", 3);
   if (uid) remainingQ = remainingQ.eq("user_id", uid);
-  const { count } = await remainingQ;
-  return json({ sorted, remaining: count ?? 0, rateLimited });
+  let queuedQ = db.from("posts").select("id", { count: "exact", head: true }).not("batch_name", "is", null);
+  if (uid) queuedQ = queuedQ.eq("user_id", uid);
+  const [{ count }, { count: queued }] = await Promise.all([remainingQ, queuedQ]);
+  return json({ sorted, remaining: count ?? 0, rateLimited, queued: queued ?? 0, plan: plan.mode });
 });
 
-async function failed(db: ReturnType<typeof adminClient>, post: Post) {
-  const attempts = post.attempts + 1;
-  await db.from("posts").update({ attempts, status: attempts >= 3 ? "failed" : "pending" }).eq("id", post.id);
+/** Errors from the database client are plain objects, not Error. */
+function errText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
+  return String(e);
 }
 
-async function classifyGroup(db: ReturnType<typeof adminClient>, group: Post[], known: string[]): Promise<Answer> {
+// ---------- Plan check ----------
+
+/** Only paid keys can make batch jobs, so a tiny one tells the plan. It's cancelled straight away. */
+async function checkPlan(db: Db, current: Plan): Promise<Plan> {
+  try {
+    const { name } = await createBatch(() => [{
+      key: "check",
+      request: buildRequest([{ text: "Reply with ok: true." }], { type: "OBJECT", properties: { ok: { type: "BOOLEAN" } } }),
+    }], "pockt-plan-check");
+    await deleteBatch(name);
+    await savePlan(db, "paid");
+    return { mode: "paid", checkedAt: Date.now() };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (e instanceof RateLimited || (e instanceof GeminiError && e.status < 500)) {
+      await savePlan(db, "free", message);
+      return { mode: "free", checkedAt: Date.now() };
+    }
+    console.error("plan check:", message); // Google hiccup: try again next time
+    return current;
+  }
+}
+
+// ---------- Batches ----------
+
+async function sendBatch(db: Db, userId: string, cache: TopicCache) {
+  const { data, error } = await db.from("posts").select(COLUMNS)
+    .eq("user_id", userId).eq("status", "pending").lt("attempts", 3).is("batch_name", null)
+    .order("priority", { ascending: false }).order("created_at", { ascending: true })
+    .limit(BATCH_MAX_POSTS);
+  if (error) throw new Error(error.message);
+  const posts = (data ?? []) as Post[];
+  const groups: Post[][] = [];
+  for (let i = 0; i < posts.length; i += BATCH_GROUP) groups.push(posts.slice(i, i + BATCH_GROUP));
+
+  // Build requests (pictures included) until the size limit.
+  const built: { group: Post[]; parts: Part[] }[] = [];
+  let bytes = 0;
+  for (let i = 0; i < groups.length; i += 4) {
+    const chunk = await Promise.all(groups.slice(i, i + 4).map(async (group) => ({ group, parts: await partsFor(db, group, cache.known) })));
+    let full = false;
+    for (const b of chunk) {
+      const size = b.parts.reduce((s, p) => s + ("text" in p ? p.text.length : p.inline_data.data.length), 0) + 2000;
+      if (built.length && bytes + size > BATCH_MAX_BYTES) { full = true; break; }
+      built.push(b);
+      bytes += size;
+    }
+    if (full) break;
+  }
+  if (!built.length) return;
+
+  const { name, model } = await createBatch(
+    () => built.map((b, i) => ({ key: String(i), request: buildRequest(b.parts, SCHEMA, SYSTEM) })),
+    `pockt-${built.length * BATCH_GROUP}-posts`,
+  );
+  const { error: rowErr } = await db.from("ai_batches").insert({
+    name, user_id: userId, model, groups: built.map((b) => b.group.map((p) => p.id)), state: "running",
+  });
+  if (rowErr) {
+    await deleteBatch(name); // can't track it, so don't pay for it
+    throw new Error(rowErr.message);
+  }
+  const ids = built.flatMap((b) => b.group.map((p) => p.id));
+  for (let i = 0; i < ids.length; i += 100) {
+    await db.from("posts").update({ batch_name: name }).in("id", ids.slice(i, i + 100));
+  }
+}
+
+/** Checks batches at Google, saves finished results, then files their posts while time allows. */
+async function collectBatches(db: Db, uid: string | null, topics: Map<string, TopicCache>, timeLeft: () => number): Promise<number> {
+  let q = db.from("ai_batches").select("name,user_id,model,groups,state,results,applied,created_at")
+    .in("state", ["running", "ready"]).order("created_at", { ascending: true });
+  if (uid) q = q.eq("user_id", uid);
+  const { data, error } = await q;
+  if (error) throw error;
+  let sorted = 0;
+  for (const b of (data ?? []) as BatchRow[]) {
+    if (timeLeft() < 20_000) break;
+    if (b.state === "running") {
+      const status = await getBatch(b.name);
+      if (status.state === "running") {
+        if (Date.now() - Date.parse(b.created_at) > BATCH_GIVE_UP_MS) await releaseBatch(db, b.name, "Google took too long");
+        continue;
+      }
+      if (status.state === "failed") {
+        await releaseBatch(db, b.name, status.message);
+        await noteProblem(db, `A batch didn't finish: ${status.message}`);
+        continue;
+      }
+      // Results are in the same order as the requests; keys are a safety net.
+      const results: BatchRow["results"] = b.groups.map(() => ({ error: "no answer" }));
+      for (const [i, r] of status.results.entries()) {
+        const at = r.key !== null && /^\d+$/.test(r.key) ? Number(r.key) : i;
+        if (at >= results.length) continue;
+        if (r.error || !r.data) { results[at] = { error: r.error ?? "no answer" }; continue; }
+        try {
+          results[at] = { answer: answerFrom<Answer>(r.data) };
+          await logUsage(db, b.user_id, batchUsage(b.model, r.data), b.groups[at].length, "batch");
+        } catch (e) {
+          results[at] = { error: e instanceof Error ? e.message : "unreadable answer" };
+        }
+      }
+      await db.from("ai_batches").update({ state: "ready", results, finished_at: new Date().toISOString() }).eq("name", b.name);
+      await deleteBatch(b.name);
+      b.state = "ready";
+      b.results = results;
+    }
+
+    // File the posts, one request's worth at a time.
+    const cache = await topicsOf(db, b.user_id, topics);
+    let at = b.applied;
+    for (; at < b.groups.length && timeLeft() > 15_000; at++) {
+      const { data: rows } = await db.from("posts").select(COLUMNS).in("id", b.groups[at]).eq("batch_name", b.name);
+      const group = (rows ?? []) as Post[];
+      const r = b.results?.[at];
+      if (group.length) {
+        if (r && "answer" in r) sorted += await applyAnswer(db, group, r.answer, cache);
+        else for (const post of group) await failed(db, post);
+      }
+      await db.from("ai_batches").update({ applied: at + 1 }).eq("name", b.name);
+    }
+    if (at >= b.groups.length) {
+      await db.from("ai_batches").update({ state: "done", results: null }).eq("name", b.name);
+      await db.from("posts").update({ batch_name: null }).eq("batch_name", b.name); // anything left goes back in the queue
+    }
+  }
+  return sorted;
+}
+
+async function releaseBatch(db: Db, name: string, why: string) {
+  await db.from("posts").update({ batch_name: null }).eq("batch_name", name);
+  await db.from("ai_batches").update({ state: "failed", error: why.slice(0, 300), finished_at: new Date().toISOString() }).eq("name", name);
+}
+
+// ---------- Filing posts ----------
+
+async function applyAnswer(db: Db, group: Post[], answer: Answer, cache: TopicCache): Promise<number> {
+  const byCode = new Map((answer.posts ?? []).map((a) => [String(a.code ?? "").trim(), a]));
+  let sorted = 0;
+  await pool(group, 5, async (post) => {
+    const a = byCode.get(post.code);
+    const paths = a ? normalisePaths(a.topics) : [];
+    if (!a || !paths.length) { await failed(db, post); return; }
+    const topicIds: string[] = [];
+    for (const path of paths) topicIds.push(await ensureTopic(db, post.user_id, path, cache));
+    await db.from("post_topics").delete().eq("post_id", post.id);
+    await db.from("post_topics").insert([...new Set(topicIds)].map((topic_id) => ({ post_id: post.id, topic_id, user_id: post.user_id })));
+    await db.from("posts").update({
+      status: "sorted", sorted_at: new Date().toISOString(), batch_name: null,
+      summary: Array.from((a.summary ?? "").replace(/\u0000/g, "")).slice(0, 300).join(""), media: {}, attempts: post.attempts + 1,
+    }).eq("id", post.id);
+    sorted++;
+  });
+  return sorted;
+}
+
+/** Runs fn over items, a few at a time. */
+async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++]);
+  }));
+}
+
+async function failed(db: Db, post: Post) {
+  const attempts = post.attempts + 1;
+  await db.from("posts").update({ attempts, status: attempts >= 3 ? "failed" : "pending", batch_name: null }).eq("id", post.id);
+}
+
+/** The request for one group: instructions, then each post's line and pictures. */
+async function partsFor(db: Db, group: Post[], known: string[]): Promise<Part[]> {
   const tree = (known.length ? known : SEED_TOPICS).join("\n");
   const parts: Part[] = [{
     text:
@@ -152,9 +385,7 @@ The posts follow. Each starts with a line "POST <code>", then its picture(s).`,
     });
     for (const img of images[i]) parts.push({ inline_data: { mime_type: img.type || "image/jpeg", data: encodeBase64(img.bytes) } });
   });
-
-  return await generateJson<Answer>(parts, SCHEMA,
-    "You organise a person's saved social media posts into a tidy, consistent topic tree.");
+  return parts;
 }
 
 async function fetchBytes(url: string, max: number) {
@@ -172,17 +403,39 @@ async function fetchBytes(url: string, max: number) {
   }
 }
 
+// ---------- Topics ----------
+
+type TopicCache = { ids: Map<string, string>; known: string[] };
+
+/** One person's whole topic tree (read in pages: the API returns at most 1,000 rows at a time). */
+async function topicsOf(db: Db, userId: string, cache: Map<string, TopicCache>): Promise<TopicCache> {
+  const hit = cache.get(userId);
+  if (hit) return hit;
+  const ids = new Map<string, string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from("topics").select("id,path").eq("user_id", userId).order("path").range(from, from + 999);
+    if (error) throw error;
+    for (const t of data ?? []) ids.set(t.path, t.id);
+    if (!data || data.length < 1000) break;
+  }
+  const entry = { ids, known: [...ids.keys()].map((p) => p.replaceAll("/", " / ")) };
+  cache.set(userId, entry);
+  return entry;
+}
+
 function normalisePaths(raw: string[]): string[][] {
   return (raw ?? []).slice(0, 2).map((p) =>
-    p.split("/").map((s) => s.trim().replace(/\s+/g, " ").replace(/\u0000/g, "")).map((s) => Array.from(s).slice(0, 40).join("")).filter(Boolean).slice(0, MAX_DEPTH)
+    String(p).split("/").map((s) => s.trim().replace(/\s+/g, " ").replace(/\u0000/g, "")).map((s) => Array.from(s).slice(0, 40).join("")).filter(Boolean).slice(0, MAX_DEPTH)
   ).filter((p) => p.length > 0);
 }
 
 /** Creates the topic and all its parents if needed; returns the leaf topic id. */
-async function ensureTopic(db: ReturnType<typeof adminClient>, userId: string, levels: string[], known: string[]) {
+async function ensureTopic(db: Db, userId: string, levels: string[], cache: TopicCache) {
   let leafId = "";
   for (let d = 1; d <= levels.length; d++) {
     const path = levels.slice(0, d).join("/");
+    const known = cache.ids.get(path);
+    if (known) { leafId = known; continue; }
     const row = {
       user_id: userId, path, name: levels[d - 1], depth: d,
       parent_path: d > 1 ? levels.slice(0, d - 1).join("/") : null,
@@ -190,8 +443,8 @@ async function ensureTopic(db: ReturnType<typeof adminClient>, userId: string, l
     const { data, error } = await db.from("topics").upsert(row, { onConflict: "user_id,path" }).select("id").single();
     if (error) throw error;
     leafId = data.id;
-    const shown = path.replaceAll("/", " / ");
-    if (!known.includes(shown)) known.push(shown);
+    if (!cache.ids.has(path)) cache.known.push(path.replaceAll("/", " / ")); // another post may have just added it
+    cache.ids.set(path, leafId);
   }
   return leafId;
 }

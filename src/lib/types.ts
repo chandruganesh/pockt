@@ -28,6 +28,20 @@ export type SortingOverview = {
   by_month: { month: string; sorted: number; waiting: number }[];
 };
 
+/** The Gemini key's plan as the server last found it ("paid" once Google accepted a batch job). */
+export type AiPlan = "paid" | "free" | "unknown";
+
+/** What the AI has cost, from the server's own record of every request. US$. */
+export type AiSpend = {
+  plan: AiPlan | null; plan_note: string | null;
+  problem: string | null; problem_at: string | null;
+  spent: number; spent_today: number; posts: number; batch_posts: number; requests: number;
+  tokens_in: number; tokens_out: number;
+  /** Recent average cost of one post in Batch mode; null until something was sorted. */
+  batch_per_post: number | null;
+  queued: number; batches: number; oldest_batch: string | null;
+};
+
 /** When a post was saved, and how sure we are (see supabase/migrations/0001_init.sql). */
 export type SaveInfo = { at: string; after: string | null; precision: "exact" | "window" | "estimated" | "unknown" };
 

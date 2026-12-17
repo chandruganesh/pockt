@@ -191,6 +191,13 @@ export const demoApi: Api = {
     };
   },
   async lastSync() { return "2026-12-16"; },
+  async aiSpend() {
+    return {
+      plan: "free", plan_note: null, problem: null, problem_at: null,
+      spent: 0, spent_today: 0, posts: POSTS.length, batch_posts: 0, requests: 2, tokens_in: 9_400, tokens_out: 1_300,
+      batch_per_post: 0.00011, queued: 0, batches: 0, oldest_batch: null,
+    };
+  },
   async rangeTopicCounts(range, within) {
     const out: Record<string, number> = {};
     for (const p of POSTS.filter((p) => postInRange(p, range) && (!within || inTopic(p, within)))) {

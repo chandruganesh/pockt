@@ -4,6 +4,7 @@
 // the filtering and counting by date is done here, exactly, not by the AI.
 import { adminClient, corsHeaders, json, userIdFrom } from "../_shared/common.ts";
 import { generateJson, RateLimited } from "../_shared/gemini.ts";
+import { logUsage, readPlan } from "../_shared/plan.ts";
 
 type Msg = { role: "user" | "assistant"; content: string };
 type Save = { saved_at: string; precision: "exact" | "window" | "estimated" | "unknown" };
@@ -75,8 +76,10 @@ CONVERSATION:
 ${messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 1000)}`).join("\n")}`;
 
   try {
-    const out = await generateJson<{ reply: string; date_from: string; date_to: string; topics: string[]; posts: string[] }>(
+    const { answer: out, usage } = await generateJson<{ reply: string; date_from: string; date_to: string; topics: string[]; posts: string[] }>(
       [{ text: context }], SCHEMA, "You help someone find things in their saved Instagram posts.");
+    const plan = await readPlan(db);
+    await logUsage(db, uid, usage, 0, plan.mode === "paid" ? "paid" : "free");
     const validTopics = new Set((topics ?? []).map((t) => t.path));
     const chosenTopics = (out.topics ?? []).map((t) => t.split("/").map((s) => s.trim()).join("/")).filter((t) => validTopics.has(t));
 

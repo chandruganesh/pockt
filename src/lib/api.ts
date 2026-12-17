@@ -1,12 +1,14 @@
 import { appBaseUrl } from "./pwa";
 import { createClient, type Session } from "@supabase/supabase-js";
-import type { ChatMessage, ChatTopic, DateRange, ImportResult, Kind, Post, PostSort, SaveInfo, SortingOverview, Stats, SyncPayload, Topic } from "./types";
+import type { AiPlan, AiSpend, ChatMessage, ChatTopic, DateRange, ImportResult, Kind, Post, PostSort, SaveInfo, SortingOverview, Stats, SyncPayload, Topic } from "./types";
 import { ymd } from "./dates";
 import { demoApi } from "./demo";
 
 /** range: only posts saved in these dates (posts with an unknown save date are left out). */
 export type PostFilter = { topic?: string; kind?: Kind | "videos"; query?: string; range?: DateRange | null; limit?: number; offset?: number; sort?: PostSort; status?: "sorted" };
 export type ChatReply = { reply: string; topics: ChatTopic[]; posts: Post[]; range: DateRange | null; undated: number };
+
+export type SortStepResult = { sorted: number; remaining: number; rateLimited: boolean; queued?: number; plan?: AiPlan };
 
 export interface Api {
   demo: boolean;
@@ -26,10 +28,11 @@ export interface Api {
   /** How many posts match a filter (same filters as posts()). */
   countPosts(filter?: PostFilter): Promise<number>;
   sortingOverview(): Promise<SortingOverview>;
+  aiSpend(): Promise<AiSpend>;
   /** Posts saved in a date range per topic (sub-topics counted in their parents). */
   rangeTopicCounts(range: DateRange, within?: string): Promise<Record<string, number>>;
   importPayload(p: SyncPayload, onProgress: (done: number, total: number) => void): Promise<ImportResult>;
-  sortStep(): Promise<{ sorted: number; remaining: number; rateLimited: boolean }>;
+  sortStep(): Promise<SortStepResult>;
   chat(history: ChatMessage[]): Promise<ChatReply>;
 }
 
@@ -166,6 +169,21 @@ function supabaseApi(url: string, anonKey: string): Api {
       const { count, error } = await f.q;
       if (error) throw error;
       return count ?? 0;
+    },
+
+    async aiSpend() {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      const { data, error } = await sb.rpc("ai_spend", { p_tz: tz });
+      if (error) throw error;
+      const d = data as Record<string, unknown>;
+      const num = (k: string) => Number(d[k] ?? 0);
+      return {
+        ...(d as AiSpend),
+        spent: num("spent"), spent_today: num("spent_today"), posts: num("posts"), batch_posts: num("batch_posts"),
+        requests: num("requests"), tokens_in: num("tokens_in"), tokens_out: num("tokens_out"),
+        queued: num("queued"), batches: num("batches"),
+        batch_per_post: d.batch_per_post == null ? null : Number(d.batch_per_post),
+      };
     },
 
     async sortingOverview() {
