@@ -36,6 +36,7 @@ export type SyncItem = {
   img?: string[];
   v?: string | null;
   saved?: number | null;
+  o?: number; // position in the whole sync, added when uploading
 };
 
 export type SyncPayload = {

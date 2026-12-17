@@ -462,3 +462,19 @@ html[data-mode="light"] .post:hover, html[data-mode="light"] .composer { box-sha
 @keyframes flow { from { background-position: 0 0; } to { background-position: 200% 0; } }
 .progress > div { background: linear-gradient(90deg, var(--accent), var(--accent-2), var(--accent)); background-size: 200% 100%; animation: flow 2.4s linear infinite; transition: width 0.4s ease; }
 @media (prefers-reduced-motion: reduce) { .upload-bar-fill, .progress > div { animation: none; } }
+
+/* ---------- Sign-in extras ---------- */
+.pw-field { position: relative; display: flex; }
+.pw-field input { flex: 1; padding-right: 54px; }
+.pw-toggle { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 46px; height: 46px; border: 0; border-radius: 12px;
+  background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.pw-toggle:hover, .pw-toggle[aria-pressed="true"] { color: var(--accent-text); }
+.account-card { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 18px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid var(--line-strong); }
+.account-pic { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; flex: none;
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px color-mix(in srgb, var(--accent) 70%, transparent); }
+.account-pic.initial { display: grid; place-items: center; font-weight: 800; font-size: 1.3rem; color: var(--accent-ink);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+.account-text { display: flex; flex-direction: column; min-width: 0; }
+.account-text b { overflow-wrap: anywhere; }
+.signin-links { display: flex; flex-direction: column; align-items: center; gap: 2px; }

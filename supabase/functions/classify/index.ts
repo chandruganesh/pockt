@@ -1,31 +1,40 @@
 // Sorts pending posts into the topic tree with Gemini.
 // Called by the web app while it's open, and by a scheduled job in the background.
-// Works through a few posts per call, paced to stay inside Gemini's free tier.
+// Sends several posts per AI request (their small thumbnails), newest saves first,
+// paced to stay inside Gemini's free tier.
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { adminClient, corsHeaders, isServiceCall, json, sleep, userIdFrom } from "../_shared/common.ts";
 import { GEMINI_DELAY_MS, generateJson, type Part, RateLimited, SEED_TOPICS } from "../_shared/gemini.ts";
 
-const BATCH = Number(Deno.env.get("CLASSIFY_BATCH") ?? "6");
-const MAX_VIDEO_BYTES = 12 * 1024 * 1024;
+const GROUP = Number(Deno.env.get("CLASSIFY_GROUP") ?? "10");        // posts per AI request
+const REQUESTS = Number(Deno.env.get("CLASSIFY_REQUESTS") ?? "4");   // AI requests per call
 const MAX_DEPTH = 5;
+const TIME_BUDGET_MS = 110_000; // stop starting new requests before the function's time limit
 
 type Post = {
   id: string; user_id: string; code: string; kind: string; username: string | null;
   caption: string | null; thumb_path: string | null; attempts: number; has_media: boolean;
-  media: { img?: string[]; v?: string | null; th?: string | null };
+  media: { img?: string[]; th?: string | null };
 };
+type Answer = { posts: { code: string; summary: string; topics: string[] }[] };
 
 const SCHEMA = {
   type: "OBJECT",
   properties: {
-    summary: { type: "STRING", description: "One short sentence: what this post is about and why someone saved it." },
-    topics: {
+    posts: {
       type: "ARRAY",
-      description: "1–2 topic paths from broad to specific, levels separated by ' / '.",
-      items: { type: "STRING" },
+      items: {
+        type: "OBJECT",
+        properties: {
+          code: { type: "STRING", description: "The post's code, exactly as given." },
+          summary: { type: "STRING", description: "One short sentence: what this post is about and why someone saved it." },
+          topics: { type: "ARRAY", description: "1–2 topic paths from broad to specific, levels separated by ' / '.", items: { type: "STRING" } },
+        },
+        required: ["code", "summary", "topics"],
+      },
     },
   },
-  required: ["summary", "topics"],
+  required: ["posts"],
 };
 
 Deno.serve(async (req) => {
@@ -34,41 +43,53 @@ Deno.serve(async (req) => {
   const uid = service ? null : await userIdFrom(req);
   if (!service && !uid) return json({ error: "Please sign in again." }, 401);
 
+  const started = Date.now();
   const db = adminClient();
   let q = db.from("posts").select("id,user_id,code,kind,username,caption,thumb_path,attempts,has_media,media")
-    .eq("status", "pending").lt("attempts", 3).order("created_at", { ascending: true }).limit(BATCH);
+    .eq("status", "pending").lt("attempts", 3)
+    .order("priority", { ascending: false }).order("created_at", { ascending: true })
+    .limit(GROUP * REQUESTS);
   if (uid) q = q.eq("user_id", uid);
   const { data: posts, error } = await q;
   if (error) return json({ error: error.message }, 500);
 
+  // Each request holds posts of one person only (their own topic tree).
+  const groups: Post[][] = [];
+  const byUser = new Map<string, Post[]>();
+  for (const p of posts as Post[]) byUser.set(p.user_id, [...(byUser.get(p.user_id) ?? []), p]);
+  for (const list of byUser.values()) for (let i = 0; i < list.length; i += GROUP) groups.push(list.slice(i, i + GROUP));
+
   let sorted = 0, rateLimited = false;
   const pathsByUser = new Map<string, string[]>();
-
-  for (const [i, post] of (posts as Post[]).entries()) {
+  for (const [i, group] of groups.entries()) {
+    if (Date.now() - started > TIME_BUDGET_MS) break;
     if (i > 0) await sleep(GEMINI_DELAY_MS);
+    const userId = group[0].user_id;
     try {
-      if (!pathsByUser.has(post.user_id)) {
-        const { data } = await db.from("topics").select("path").eq("user_id", post.user_id);
-        pathsByUser.set(post.user_id, (data ?? []).map((t) => t.path.replaceAll("/", " / ")));
+      if (!pathsByUser.has(userId)) {
+        const { data } = await db.from("topics").select("path").eq("user_id", userId);
+        pathsByUser.set(userId, (data ?? []).map((t) => t.path.replaceAll("/", " / ")));
       }
-      const known = pathsByUser.get(post.user_id)!;
-      const result = await classify(db, post, known);
-      const paths = normalisePaths(result.topics);
-      if (!paths.length) throw new Error("no topic returned");
-
-      const topicIds: string[] = [];
-      for (const path of paths) topicIds.push(await ensureTopic(db, post.user_id, path, known));
-      await db.from("post_topics").delete().eq("post_id", post.id);
-      await db.from("post_topics").insert(topicIds.map((topic_id) => ({ post_id: post.id, topic_id, user_id: post.user_id })));
-      await db.from("posts").update({
-        status: "sorted", summary: result.summary.slice(0, 300), media: {}, attempts: post.attempts + 1,
-      }).eq("id", post.id);
-      sorted++;
+      const known = pathsByUser.get(userId)!;
+      const answer = await classifyGroup(db, group, known);
+      const byCode = new Map(answer.posts.map((a) => [a.code.trim(), a]));
+      for (const post of group) {
+        const a = byCode.get(post.code);
+        const paths = a ? normalisePaths(a.topics) : [];
+        if (!a || !paths.length) { await failed(db, post); continue; }
+        const topicIds: string[] = [];
+        for (const path of paths) topicIds.push(await ensureTopic(db, userId, path, known));
+        await db.from("post_topics").delete().eq("post_id", post.id);
+        await db.from("post_topics").insert(topicIds.map((topic_id) => ({ post_id: post.id, topic_id, user_id: userId })));
+        await db.from("posts").update({
+          status: "sorted", summary: (a.summary ?? "").slice(0, 300), media: {}, attempts: post.attempts + 1,
+        }).eq("id", post.id);
+        sorted++;
+      }
     } catch (e) {
       if (e instanceof RateLimited) { rateLimited = true; break; }
-      console.error(post.code, e);
-      const attempts = post.attempts + 1;
-      await db.from("posts").update({ attempts, status: attempts >= 3 ? "failed" : "pending" }).eq("id", post.id);
+      console.error(e instanceof Error ? e.message : e);
+      for (const post of group) await failed(db, post);
     }
   }
 
@@ -78,43 +99,60 @@ Deno.serve(async (req) => {
   return json({ sorted, remaining: count ?? 0, rateLimited });
 });
 
-async function classify(db: ReturnType<typeof adminClient>, post: Post, known: string[]) {
-  const parts: Part[] = [];
+async function failed(db: ReturnType<typeof adminClient>, post: Post) {
+  const attempts = post.attempts + 1;
+  await db.from("posts").update({ attempts, status: attempts >= 3 ? "failed" : "pending" }).eq("id", post.id);
+}
+
+async function classifyGroup(db: ReturnType<typeof adminClient>, group: Post[], known: string[]): Promise<Answer> {
   const tree = (known.length ? known : SEED_TOPICS).join("\n");
-  parts.push({
+  const parts: Part[] = [{
     text:
-`Sort this saved Instagram ${post.kind} into a topic tree.
+`Sort these ${group.length} saved Instagram posts into one person's topic tree.
 
 Existing topic paths (reuse these exact names whenever they fit):
 ${tree}
 
 Rules:
-- Give 1 path, or 2 if the post clearly covers two different subjects.
+- For each post give 1 path, or 2 if it clearly covers two different subjects.
 - Go from broad to specific, 2 to ${MAX_DEPTH} levels, e.g. "Well-being / Physical / Health / Yoga".
 - Create a new branch only when nothing existing fits. Keep names short, in Title Case or as shown.
-- Judge mainly from the images, video and spoken audio. Text in images counts.
+- Judge mainly from the images (text in images counts). Captions are hints only.
+- Answer for every post, using its code exactly as given.
 
-Creator: @${post.username ?? "unknown"}
-Link: https://www.instagram.com/${post.kind === "reel" ? "reel" : "p"}/${post.code}/
-${post.caption ? `Caption (a hint only): ${post.caption.slice(0, 600)}` : "No caption available."}
-${post.has_media ? "" : "No media is available for this post: judge from the creator and link only, and keep the path broad."}`,
+The posts follow. Each starts with a line "POST <code>", then its picture(s).`,
+  }];
+
+  // Small thumbnails, read in parallel: the stored one, plus up to 2 more carousel slides while their links work.
+  const images = await Promise.all(group.map(async (post) => {
+    const list: { bytes: Uint8Array; type: string }[] = [];
+    if (post.thumb_path) {
+      const { data } = await db.storage.from("thumbs").download(post.thumb_path);
+      if (data) list.push({ bytes: new Uint8Array(await data.arrayBuffer()), type: "image/jpeg" });
+    }
+    if (post.kind === "carousel") {
+      for (const url of (post.media?.img ?? []).slice(0, 2)) {
+        const img = await fetchBytes(url, 400_000);
+        if (img) list.push(img);
+      }
+    }
+    if (!list.length && post.media?.th) {
+      const img = await fetchBytes(post.media.th, 400_000);
+      if (img) list.push(img);
+    }
+    return list;
+  }));
+
+  group.forEach((post, i) => {
+    parts.push({
+      text: `POST ${post.code}\nType: ${post.kind} by @${post.username ?? "unknown"}\n` +
+        (post.caption ? `Caption (hint): ${post.caption.slice(0, 300)}` : "No caption.") +
+        (images[i].length ? "" : "\nNo picture available: judge from the creator and caption, and keep the path broad."),
+    });
+    for (const img of images[i]) parts.push({ inline_data: { mime_type: img.type || "image/jpeg", data: encodeBase64(img.bytes) } });
   });
 
-  // Video first (most informative), then images, then the stored thumbnail as a fallback.
-  if (post.media?.v) {
-    const video = await fetchBytes(post.media.v, MAX_VIDEO_BYTES);
-    if (video) parts.push({ inline_data: { mime_type: video.type || "video/mp4", data: encodeBase64(video.bytes) } });
-  }
-  let images = 0;
-  for (const url of post.media?.img ?? []) {
-    const img = await fetchBytes(url, 2_000_000);
-    if (img) { parts.push({ inline_data: { mime_type: img.type || "image/jpeg", data: encodeBase64(img.bytes) } }); images++; }
-  }
-  if (parts.length === 1 && post.thumb_path) {
-    const { data } = await db.storage.from("thumbs").download(post.thumb_path);
-    if (data) parts.push({ inline_data: { mime_type: "image/jpeg", data: encodeBase64(new Uint8Array(await data.arrayBuffer())) } });
-  }
-  return await generateJson<{ summary: string; topics: string[] }>(parts, SCHEMA,
+  return await generateJson<Answer>(parts, SCHEMA,
     "You organise a person's saved social media posts into a tidy, consistent topic tree.");
 }
 

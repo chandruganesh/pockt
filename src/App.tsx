@@ -11,7 +11,7 @@ import { TopicPage, TypePage } from "./pages/Browse";
 import { Chat } from "./pages/Chat";
 import { Home } from "./pages/Home";
 import { Settings } from "./pages/Settings";
-import { SignIn } from "./pages/SignIn";
+import { SetNewPassword, SignIn } from "./pages/SignIn";
 import { Sync } from "./pages/Sync";
 
 const NAV = [
@@ -23,6 +23,14 @@ const NAV = [
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+  // Opened from a password-reset email (…/?reset=1&code=…).
+  const [resetting, setResetting] = useState(() => new URLSearchParams(location.search).has("reset"));
+  const [resetFailed, setResetFailed] = useState(false);
+  const clearUrl = () => history.replaceState(null, "", location.pathname + (location.hash || "#/"));
+  // The link didn't sign anyone in (expired, or opened in another browser): say so on the sign-in screen.
+  useEffect(() => {
+    if (session === null && resetting) { setResetFailed(true); setResetting(false); clearUrl(); }
+  }, [session, resetting]);
   const route = useRoute();
 
   useEffect(() => {
@@ -39,7 +47,8 @@ export default function App() {
   }, [session]);
 
   if (session === undefined) return <p className="loading" role="status">Loading…</p>;
-  if (!session) return <SignIn />;
+  if (!session) return <SignIn resetLinkFailed={resetFailed} />;
+  if (resetting) return <SetNewPassword onDone={() => { setResetting(false); clearUrl(); }} />;
 
   const p = route.path;
   let page;

@@ -141,6 +141,8 @@ export const demoApi: Api = {
   onAuthChange() { return () => {}; },
   async signIn() {},
   async signUp() { return { needsConfirm: false }; },
+  async sendPasswordReset() { await wait(400); },
+  async setNewPassword() { await wait(400); },
   async signOut() {},
   async topics() { return allTopics(); },
   async posts(filter = {}) {

@@ -84,8 +84,8 @@ export function Home() {
           {offline && <p className="notice" role="status">You're offline. Showing your last saved topics; posts load when you're back online.</p>}
           {(sorting.running || (stats && stats.pending > 0)) && (
             <div className="notice pulse" role="status">
-              <strong>{sorting.waiting ? "Pausing for the free AI limit…" : "Sorting your posts…"}</strong>
-              <span>{sorting.remaining || stats?.pending} left. You can keep browsing.</span>
+              <strong>{sorting.waiting ? "Pausing for the AI's limit, then continuing…" : "Sorting your posts into topics…"}</strong>
+              <span>{sortingLine(stats, sorting.remaining)}</span>
             </div>
           )}
           {stats && stats.total > 0 && <SyncStatus lastSync={stats.lastSync} />}
@@ -153,4 +153,17 @@ function Onboarding() {
       <a className="btn btn-primary" href="#/sync">Set up sync</a>
     </section>
   );
+}
+
+// Free Gemini (Flash-Lite): about 500 requests a day × 10 posts each.
+const FREE_POSTS_PER_DAY = 5000;
+
+function sortingLine(stats: { total: number; pending: number; sorted: number } | null, remaining: number): string {
+  const left = remaining || stats?.pending || 0;
+  if (!stats || !stats.total) return `${left.toLocaleString()} left. You can keep browsing.`;
+  const done = stats.total - left;
+  const pct = Math.floor((done / stats.total) * 100);
+  const days = left / FREE_POSTS_PER_DAY;
+  const eta = left < 300 ? "" : days < 1 ? " Done within a day on the free plan." : ` About ${Math.ceil(days)} days on the free plan.`;
+  return `${done.toLocaleString()} of ${stats.total.toLocaleString()} sorted (${pct}%). Newest saves go first.${eta} You can browse everything meanwhile.`;
 }

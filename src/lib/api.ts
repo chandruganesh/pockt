@@ -1,3 +1,4 @@
+import { appBaseUrl } from "./pwa";
 import { createClient, type Session } from "@supabase/supabase-js";
 import type { ChatMessage, ChatTopic, DateRange, ImportResult, Kind, Post, SaveInfo, Stats, SyncPayload, Topic } from "./types";
 import { ymd } from "./dates";
@@ -14,6 +15,9 @@ export interface Api {
   signIn(email: string, password: string): Promise<void>;
   signUp(email: string, password: string): Promise<{ needsConfirm: boolean }>;
   signOut(): Promise<void>;
+  /** Emails a link to set a new password; it opens Pockt in this browser. */
+  sendPasswordReset(email: string): Promise<void>;
+  setNewPassword(password: string): Promise<void>;
   topics(): Promise<Topic[]>;
   posts(filter?: PostFilter): Promise<Post[]>;
   postsByCodes(codes: string[]): Promise<Post[]>;
@@ -27,7 +31,8 @@ const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 
 function supabaseApi(url: string, anonKey: string): Api {
-  const sb = createClient(url, anonKey);
+  // PKCE: sign-in links come back as ?code=…, which leaves the #/ page address alone.
+  const sb = createClient(url, anonKey, { auth: { flowType: "pkce" } });
 
   async function call<T>(fn: string, body: Record<string, unknown>): Promise<T> {
     const { data, error } = await sb.functions.invoke(fn, { body });
@@ -79,6 +84,14 @@ function supabaseApi(url: string, anonKey: string): Api {
       return { needsConfirm: !data.session };
     },
     async signOut() { await sb.auth.signOut(); },
+    async sendPasswordReset(email) {
+      const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: `${appBaseUrl()}/?reset=1` });
+      if (error) throw new Error(/rate limit/i.test(error.message) ? "Too many emails just now. Try again in an hour." : error.message);
+    },
+    async setNewPassword(password) {
+      const { error } = await sb.auth.updateUser({ password });
+      if (error) throw new Error(error.message);
+    },
 
     async topics() {
       const { data, error } = await sb.from("topic_counts").select("path, name, parent_path, depth, post_count").order("path");
@@ -143,6 +156,7 @@ function supabaseApi(url: string, anonKey: string): Api {
         const first = i === 0;
         const r = await call<ImportResult>("ingest", {
           source: p.items[0]?.saved ? "export" : "sync",
+          at: p.at,
           first: p.first,
           prev: p.prev ?? null,
           items: p.items.slice(i, i + chunk),

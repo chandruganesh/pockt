@@ -12,10 +12,12 @@ type Item = {
   img?: string[];           // image links
   v?: string | null;        // video link
   saved?: number | null;    // when it was saved (unix seconds), known only from the export
+  o?: number;               // position in the whole sync (0 = most recently saved)
 };
 
 type Body = {
   source: "sync" | "export";
+  at?: string;              // when the sync ran
   first?: boolean;          // first sync: we can't know when older posts were saved
   prev?: string | null;     // time of the previous sync: new saves happened after it
   items: Item[];
@@ -44,6 +46,9 @@ Deno.serve(async (req) => {
     ? { saved_at: now.toISOString(), saved_after: null, precision: "unknown" }
     : { saved_at: now.toISOString(), saved_after: prevSync.toISOString(), precision: "window" };
   const db = adminClient();
+  // Newest syncs first, and within a sync, the most recently saved first.
+  const syncAt = body.at && !isNaN(Date.parse(body.at)) ? Date.parse(body.at) : now.getTime();
+  const priorityOf = (item: Item, i: number) => syncAt - Math.max(0, Math.min(item.o ?? i, 10_000_000));
   const mediaOf = (item: Item) => ({ img: (item.img ?? []).slice(0, 4), v: item.v ?? null, th: item.th ?? null });
   const hasMedia = (item: Item) => !!(item.th || item.img?.length || item.v);
 
@@ -58,7 +63,8 @@ Deno.serve(async (req) => {
   const fresh = items.filter((i) => !byCode.has(i.c));
   const ids = new Map<string, string>((existing ?? []).map((p) => [p.code as string, p.id as string]));
   if (fresh.length) {
-    const { data, error } = await db.from("posts").upsert(fresh.map((item) => ({
+    const { data, error } = await db.from("posts").upsert(fresh.map((item, i) => ({
+      priority: priorityOf(item, i),
       user_id: uid,
       code: item.c,
       kind: item.k,

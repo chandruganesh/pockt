@@ -171,7 +171,7 @@ async function sendBatch(job: Job, b: number): Promise<ImportResult> {
   const p = job.payload;
   const part: SyncPayload = {
     ...p,
-    items: p.items.slice(b * BATCH, (b + 1) * BATCH),
+    items: p.items.slice(b * BATCH, (b + 1) * BATCH).map((it, i) => ({ ...it, o: b * BATCH + i })),
     resaved: b === 0 ? p.resaved : [],
     removed: b === 0 ? p.removed : [],
   };

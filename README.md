@@ -34,13 +34,21 @@ GitHub Pages. You can do all of it from a phone.
 
 Everyone who uses your Pockt shares your free plans:
 
-- **Gemini** allows a limited number of AI requests per day; each one sorts one post. Check the
-  current numbers in Google AI Studio. Posts wait in a queue and are sorted as the limit allows.
+- **Gemini** allows a limited number of AI requests per day. Pockt uses Flash-Lite and sorts 10
+  posts per request, so the free plan sorts roughly 5,000 posts a day. Newest saves go first; the
+  rest wait in a queue. Check the current limits in Google AI Studio. To sort a big backlog faster,
+  add prepaid credit to the Gemini API key (about $2–4 per 25,000 posts) and set the function
+  secret `GEMINI_DELAY_MS` to `500`.
 - **Supabase** (free plan) includes 500 MB of database and 1 GB of file storage (thumbnails are
   about 30 KB each), and pauses after a week with no activity.
 
 That's plenty for you and some friends, not for thousands of people. Google's terms also don't
 allow apps on Gemini's free tier to serve people in the EU, UK or Switzerland.
+
+**Password reset emails:** Supabase's built-in email only sends to members of your Supabase
+project team and only a few per hour. For everyone else, add a free SMTP provider (such as Brevo)
+in Supabase → Authentication → Emails → SMTP settings. Reset links must be opened in the same
+browser that asked for them.
 
 ## Manual setup (without GitHub Actions)
 
@@ -86,9 +94,9 @@ supabase functions deploy classify --no-verify-jwt
 `classify` checks sign-in itself, so it can also be called by the scheduled job below.
 
 Optional settings (`supabase secrets set NAME=value`):
-- `GEMINI_MODEL` (default `gemini-2.5-flash`): use whichever model AI Studio lists as free.
-- `GEMINI_DELAY_MS` (default `7000`): the pause between AI requests, to stay under the free per-minute limit.
-- `CLASSIFY_BATCH` (default `6`): how many posts each call sorts.
+- `GEMINI_MODEL` (optional): tried first; otherwise Pockt uses the newest Flash-Lite model that answers.
+- `GEMINI_DELAY_MS` (default `4500`): pause between requests; lower it on a paid plan.
+- `CLASSIFY_GROUP` (default `10`): posts sorted per request.
 
 ### 4. Keep sorting in the background (optional, recommended)
 Without this, sorting only runs while the app is open. In **Supabase → Integrations**, enable **pg_cron** and **pg_net**. Then in the SQL Editor run the following, after replacing the two placeholders:
