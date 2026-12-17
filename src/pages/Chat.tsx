@@ -59,7 +59,8 @@ export function Chat() {
   return (
     <div className="chat">
       <header className="page-head">
-        <h1>Ask your stash</h1>
+        <span className="orb big" aria-hidden="true" />
+        <h1>Ask your <span className="grad">stash</span></h1>
         <p className="muted">Ask in your own words. Tap a topic to narrow down, then a post to open it in Instagram.</p>
       </header>
 
@@ -72,6 +73,7 @@ export function Chat() {
         )}
         {messages.map((m, i) => (
           <div key={i} className={`msg msg-${m.role}`}>
+            {m.role === "assistant" && <span className="orb" aria-hidden="true" />}
             <p className="bubble"><span className="sr-only">{m.role === "user" ? "You: " : "SaveStash: "}</span>{m.content}</p>
             {m.topics && m.topics.length > 0 && (
               <div className="chip-row">
@@ -85,7 +87,7 @@ export function Chat() {
             {m.posts && m.posts.length > 0 && <div className="post-list">{m.posts.map((p) => <PostCard key={p.id} post={p} />)}</div>}
           </div>
         ))}
-        {busy && <div className="msg msg-assistant"><p className="bubble typing" role="status">Looking through your saves…</p></div>}
+        {busy && <div className="msg msg-assistant"><span className="orb thinking" aria-hidden="true" /><p className="bubble typing" role="status">Looking through your saves…</p></div>}
         <div ref={endRef} />
       </div>
 

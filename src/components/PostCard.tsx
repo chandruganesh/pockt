@@ -18,21 +18,19 @@ export function PostCard({ post }: { post: Post }) {
         <div className="post-thumb">
           {post.thumbUrl
             ? <img src={post.thumbUrl} alt="" loading="lazy" decoding="async" />
-            : <div className="post-thumb-empty"><Icon name={kindIcon} size={30} /></div>}
-          <span className="kind-badge"><Icon name={kindIcon} size={14} />{KIND_LABEL[post.kind]}</span>
+            : <div className="post-thumb-empty"><Icon name={kindIcon} size={34} /></div>}
+          <span className="kind-badge"><Icon name={kindIcon} size={13} />{KIND_LABEL[post.kind]}</span>
+          <span className="post-open" aria-hidden="true"><Icon name="external" size={15} /></span>
+          <span className="post-by">{by}</span>
         </div>
         <div className="post-body">
           <p className="post-summary">{post.summary ?? (post.status === "pending" ? "Sorting…" : "No description yet")}</p>
-          <p className="post-meta">
-            <span>{by}</span>
-            {post.savedDates.length > 0 && <span> · Saved {post.savedDates.map(fmtDate).join(", ")}</span>}
-          </p>
+          {post.savedDates.length > 0 && <p className="post-meta">Saved {post.savedDates.map(fmtDate).join(" · ")}</p>}
         </div>
-        <span className="post-open"><Icon name="external" size={16} /></span>
       </a>
       {post.topics.length > 0 && (
         <p className="post-topics">
-          {post.topics.map((t) => <a key={t} className="chip chip-small" href={topicHref(t)}>{topicName(t)}</a>)}
+          {post.topics.map((t) => <a key={t} className="tag" href={topicHref(t)}>#{topicName(t).replace(/\s+/g, "")}</a>)}
         </p>
       )}
     </article>

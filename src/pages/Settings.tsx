@@ -1,5 +1,6 @@
 import type { Session } from "@supabase/supabase-js";
 import { InstallCard } from "../components/AppBits";
+import { ThemePicker } from "../components/ThemePicker";
 import { api } from "../lib/api";
 import { isStandalone } from "../lib/pwa";
 
@@ -7,6 +8,12 @@ export function Settings({ session }: { session: Session | null }) {
   return (
     <>
       <header className="page-head"><h1>Settings</h1></header>
+
+      <section className="card" aria-labelledby="look-h">
+        <h2 id="look-h">Appearance</h2>
+        <p className="muted">Make it yours. Pick a theme or your own colours; everything else adapts.</p>
+        <ThemePicker />
+      </section>
 
       <section className="card" aria-labelledby="acc-h">
         <h2 id="acc-h">Account</h2>

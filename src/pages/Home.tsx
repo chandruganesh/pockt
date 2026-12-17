@@ -4,11 +4,16 @@ import { Icon } from "../components/Icon";
 import { PostList } from "../components/PostCard";
 import { api } from "../lib/api";
 import { onReturnToApp, readCache, writeCache } from "../lib/pwa";
-import { useSorting } from "../lib/sorting";
 import { topicHref } from "../lib/router";
+import { useSorting } from "../lib/sorting";
 import type { Kind, Post, Topic } from "../lib/types";
 
 type Stats = Awaited<ReturnType<typeof api.stats>>;
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? "Up late" : h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+}
 
 export function Home() {
   // Last known topics and counts show instantly (and offline) while fresh data loads.
@@ -38,7 +43,7 @@ export function Home() {
     return () => clearTimeout(t);
   }, [query]);
 
-  const roots = (topics ?? []).filter((t) => t.depth === 1 && t.count > 0);
+  const roots = (topics ?? []).filter((t) => t.depth === 1 && t.count > 0).sort((a, b) => b.count - a.count);
   const childrenOf = (path: string) => (topics ?? []).filter((t) => t.parentPath === path && t.count > 0);
   const kinds: [Kind | "videos", string, string, number][] = stats ? [
     ["image", "Images", "image", stats.byKind.image],
@@ -48,14 +53,20 @@ export function Home() {
 
   return (
     <>
-      <header className="page-head">
-        <h1>Your stash</h1>
-        {stats && <p className="muted">{stats.total} saved posts · {roots.length} topics</p>}
+      <header className="hero">
+        <div className="hero-top">
+          <p className="eyebrow">{greeting()}</p>
+          <a className="icon-btn" href="#/settings" aria-label="Change theme"><Icon name="palette" size={20} /></a>
+        </div>
+        <h1 className="hero-title">Your <span className="grad">stash</span></h1>
+        {stats && (
+          <dl className="hero-stats">
+            <div><dt>Saved</dt><dd>{stats.total}</dd></div>
+            <div><dt>Topics</dt><dd>{(topics ?? []).filter((t) => t.count > 0).length}</dd></div>
+            <div><dt>Sorted</dt><dd>{stats.total ? Math.round((stats.sorted / stats.total) * 100) : 0}%</dd></div>
+          </dl>
+        )}
       </header>
-
-      {offline && <p className="notice" role="status">You're offline. Showing your last saved topics; posts load when you're back online.</p>}
-      {stats && stats.total > 0 && <SyncStatus lastSync={stats.lastSync} />}
-      <InstallCard />
 
       <form role="search" className="search" onSubmit={(e) => e.preventDefault()}>
         <Icon name="search" size={20} />
@@ -70,12 +81,15 @@ export function Home() {
         </section>
       ) : (
         <>
+          {offline && <p className="notice" role="status">You're offline. Showing your last saved topics; posts load when you're back online.</p>}
           {(sorting.running || (stats && stats.pending > 0)) && (
-            <div className="notice" role="status">
+            <div className="notice pulse" role="status">
               <strong>{sorting.waiting ? "Pausing for the free AI limit…" : "Sorting your posts…"}</strong>
               <span>{sorting.remaining || stats?.pending} left. You can keep browsing.</span>
             </div>
           )}
+          {stats && stats.total > 0 && <SyncStatus lastSync={stats.lastSync} />}
+          <InstallCard />
 
           {stats && stats.total === 0 && <Onboarding />}
 
@@ -85,9 +99,9 @@ export function Home() {
               <div className="type-row">
                 {kinds.map(([k, label, icon, n]) => (
                   <a key={k} className="type-card" href={`#/type/${k}`}>
-                    <Icon name={icon} size={24} />
+                    <span className="type-icon"><Icon name={icon} size={20} /></span>
                     <span className="type-count">{n}</span>
-                    <span>{label}</span>
+                    <span className="type-label">{label}</span>
                   </a>
                 ))}
               </div>
@@ -97,15 +111,16 @@ export function Home() {
           {roots.length > 0 && (
             <section aria-labelledby="topics-h">
               <h2 id="topics-h" className="section-title">Topics</h2>
-              <ul className="topic-cards">
-                {roots.map((t) => (
-                  <li key={t.path}>
+              <ul className="bento">
+                {roots.map((t, i) => (
+                  <li key={t.path} className={i === 0 ? "wide" : ""} style={{ "--mix": `${(i * 37) % 100}%` } as React.CSSProperties}>
                     <a className="topic-card" href={topicHref(t.path)}>
-                      <span className="topic-card-head">
-                        <span className="topic-card-name">{t.name}</span>
-                        <span className="count" aria-label={`${t.count} posts`}>{t.count}</span>
+                      <span className="topic-card-count" aria-label={`${t.count} posts`}>{t.count}</span>
+                      <span className="topic-card-name">{t.name}</span>
+                      <span className="topic-card-subs">
+                        {childrenOf(t.path).slice(0, i === 0 ? 6 : 3).map((c) => <span key={c.path}>{c.name}</span>)}
                       </span>
-                      <span className="topic-card-subs">{childrenOf(t.path).map((c) => c.name).join(" · ") || "Open"}</span>
+                      <span className="topic-card-arrow" aria-hidden="true"><Icon name="chevron" size={18} /></span>
                     </a>
                   </li>
                 ))}
@@ -131,8 +146,9 @@ function Onboarding() {
       <h2 id="start-h">Let's fill your stash</h2>
       <ol className="steps">
         <li className="done"><span className="step-dot"><Icon name="check" size={16} /></span>Create your account</li>
-        <li><span className="step-dot">2</span>Add the sync shortcut to your browser (one time, about 2 minutes)</li>
-        <li><span className="step-dot">3</span>Open instagram.com and tap the shortcut</li>
+        <li><span className="step-dot">2</span>Pick a look you like in <a href="#/settings">Settings</a></li>
+        <li><span className="step-dot">3</span>Add the sync shortcut to your browser (about 2 minutes)</li>
+        <li><span className="step-dot">4</span>Open instagram.com and tap the shortcut</li>
       </ol>
       <a className="btn btn-primary" href="#/sync">Set up sync</a>
     </section>

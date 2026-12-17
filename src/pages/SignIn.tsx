@@ -26,8 +26,8 @@ export function SignIn() {
 
   return (
     <main id="main" className="signin">
-      <img src="/icon.svg" alt="" width={72} height={72} />
-      <h1>SaveStash</h1>
+      <span className="orb big" aria-hidden="true" />
+      <h1 className="hero-title">Save<span className="grad">Stash</span></h1>
       <p className="muted">Your saved Instagram posts, sorted into topics you can actually find again.</p>
       <form onSubmit={submit} className="card form">
         <h2>{mode === "in" ? "Sign in" : "Create your account"}</h2>

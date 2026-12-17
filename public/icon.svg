@@ -1,5 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#2f5d50"/>
-  <path d="M168 128h176a16 16 0 0 1 16 16v248l-104-64-104 64V144a16 16 0 0 1 16-16z" fill="#f7f5f2"/>
-  <circle cx="256" cy="216" r="34" fill="#2f5d50"/>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3cf0c0"/><stop offset="1" stop-color="#8b6cff"/></linearGradient>
+    <radialGradient id="glow" cx=".75" cy=".2" r=".8"><stop offset="0" stop-color="#8b6cff" stop-opacity=".45"/><stop offset="1" stop-color="#8b6cff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#080a10"/>
+  <rect width="512" height="512" rx="112" fill="url(#glow)"/>
+  <path d="M172 120h168a20 20 0 0 1 20 20v252l-104-62-104 62V140a20 20 0 0 1 20-20z" fill="url(#g)"/>
+  <circle cx="256" cy="214" r="30" fill="#080a10"/>
 </svg>
