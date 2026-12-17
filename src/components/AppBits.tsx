@@ -17,7 +17,7 @@ export function InstallCard({ dismissable = true }: { dismissable?: boolean }) {
 
   return (
     <section className="card install-card" aria-labelledby="install-h">
-      <h2 id="install-h"><img src="/icon.svg" alt="" width={36} height={36} className="app-icon" />Use Pockt like an app</h2>
+      <h2 id="install-h"><img src="icon.svg" alt="" width={36} height={36} className="app-icon" />Use Pockt like an app</h2>
       <p>Add it to your home screen: its own icon, full screen, no browser bars.</p>
       {done ? (
         <p className="ok" role="status"><Icon name="check" size={18} /> Added. Open Pockt from your home screen.</p>

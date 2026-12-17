@@ -43,7 +43,7 @@ export function instagramInBrowserUrl(p: Platform): string {
 
 export function registerServiceWorker() {
   if (!("serviceWorker" in navigator) || import.meta.env.DEV) return;
-  window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => {}); });
+  window.addEventListener("load", () => { navigator.serviceWorker.register("sw.js").catch(() => {}); });
 }
 
 /** Small local copy of what the home screen shows, so it appears instantly and offline. */
@@ -60,4 +60,9 @@ export function onReturnToApp(cb: () => void): () => void {
   document.addEventListener("visibilitychange", on);
   window.addEventListener("focus", on);
   return () => { document.removeEventListener("visibilitychange", on); window.removeEventListener("focus", on); };
+}
+
+/** Where the app lives, without a trailing slash: "https://name.github.io/pockt" or "https://pockt.app". */
+export function appBaseUrl(): string {
+  return (window.location.origin + window.location.pathname).replace(/\/(index\.html)?$/, "");
 }

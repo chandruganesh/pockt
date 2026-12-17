@@ -4,7 +4,7 @@ import { SyncStatus } from "../components/AppBits";
 import { Icon } from "../components/Icon";
 import { api } from "../lib/api";
 import { ImportError, parseImportText, readImportFile } from "../lib/importer";
-import { instagramInBrowserUrl, isStandalone, onReturnToApp } from "../lib/pwa";
+import { appBaseUrl, instagramInBrowserUrl, isStandalone, onReturnToApp } from "../lib/pwa";
 import { startSorting, useSorting } from "../lib/sorting";
 import type { ImportResult, SyncPayload } from "../lib/types";
 
@@ -43,7 +43,7 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
   }, [phase.kind]);
 
   const bookmarklet = useMemo(
-    () => "javascript:" + encodeURIComponent(BOOKMARKLET_SOURCE.replace("__APP_URL__", window.location.origin)).replace(/'/g, "%27"),
+    () => "javascript:" + encodeURIComponent(BOOKMARKLET_SOURCE.replace("__APP_URL__", appBaseUrl())).replace(/'/g, "%27"),
     [],
   );
 

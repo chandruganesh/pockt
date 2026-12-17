@@ -1,15 +1,19 @@
 // Pockt service worker: opens fast and works on a weak connection.
 // Caches only the app's own files. Your posts and thumbnails come from the cloud.
-const CACHE = "pockt-shell-v3";
-const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/icon-180.png"];
+const CACHE = "pockt-shell-v4";
+// Paths are relative to where the app lives, so it works in a subfolder (e.g. GitHub Pages).
+const BASE = self.registration.scope;
+const at = (p) => new URL(p, BASE).href;
+const INDEX = at("index.html");
+const SHELL = ["./", "index.html", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png", "icon-180.png"].map(at);
 
 self.addEventListener("install", (e) => {
   e.waitUntil((async () => {
     const c = await caches.open(CACHE);
     await c.addAll(SHELL);
     // Also save the built scripts and styles the page uses, so it opens offline.
-    const html = await (await c.match("/index.html")).text();
-    const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
+    const html = await (await c.match(INDEX)).text();
+    const assets = [...html.matchAll(/(?:src|href)="((?:\.\/|\/)?assets\/[^"]+)"/g)].map((m) => at(m[1]));
     await c.addAll(assets);
     await self.skipWaiting();
   })());
@@ -32,9 +36,9 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(
       fetch(req).then((res) => {
         const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put("/index.html", copy));
+        caches.open(CACHE).then((c) => c.put(INDEX, copy));
         return res;
-      }).catch(() => caches.match("/index.html", { ignoreVary: true })),
+      }).catch(() => caches.match(INDEX, { ignoreVary: true })),
     );
     return;
   }

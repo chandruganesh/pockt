@@ -23,7 +23,26 @@ Open the address it prints. With no Supabase settings, the app runs in **demo mo
 
 ---
 
-## Set it up for real (about 20 minutes, all free)
+## Set it up for real (about 10 minutes, all free)
+
+Follow **[SETUP.md](SETUP.md)**. You create a Supabase project and a Gemini key, add three
+secrets to this GitHub repository, and run the **Deploy Pockt** workflow. GitHub then sets up
+the database, the server functions, background sorting and sign-in, and publishes the app on
+GitHub Pages. You can do all of it from a phone.
+
+## Free limits
+
+Everyone who uses your Pockt shares your free plans:
+
+- **Gemini** allows a limited number of AI requests per day; each one sorts one post. Check the
+  current numbers in Google AI Studio. Posts wait in a queue and are sorted as the limit allows.
+- **Supabase** (free plan) includes 500 MB of database and 1 GB of file storage (thumbnails are
+  about 30 KB each), and pauses after a week with no activity.
+
+That's plenty for you and some friends, not for thousands of people. Google's terms also don't
+allow apps on Gemini's free tier to serve people in the EU, UK or Switzerland.
+
+## Manual setup (without GitHub Actions)
 
 ### 1. Create the free accounts
 | Service | What it's for | Sign up |

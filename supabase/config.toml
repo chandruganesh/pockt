@@ -1,0 +1,6 @@
+# Used by `supabase functions deploy`. Only the settings Pockt needs.
+project_id = "pockt"
+
+# The scheduled sorting job calls this without a user session; the function checks its own secret.
+[functions.classify]
+verify_jwt = false

@@ -5,7 +5,8 @@
 // It relies on Instagram's private web API, which can change without notice.
 // __APP_URL__ is replaced with the web app's address when the shortcut is generated.
 (function () {
-  var APP_URL = "__APP_URL__";
+  var APP_URL = "__APP_URL__"; // where the app lives, e.g. https://name.github.io/pockt
+  var APP_ORIGIN = APP_URL.replace(/^(https?:\/\/[^\/]+).*$/, "$1");
   var STORE = "pockt:v1";
   var PAGE_DELAY_MS = 1500; // go slowly: one page of saves every 1.5 s
   var STOP_AFTER_KNOWN = 10; // stop once 10 known posts in a row are in their old order
@@ -282,11 +283,11 @@
       var tries = 0;
       var timer = setInterval(function () {
         tries++;
-        try { if (w) w.postMessage(payload, APP_URL); } catch (e) { /* window blocked: clipboard backup */ }
+        try { if (w) w.postMessage(payload, APP_ORIGIN); } catch (e) { /* window blocked: clipboard backup */ }
         if (tries > 20) clearInterval(timer);
       }, 500);
       window.addEventListener("message", function (ev) {
-        if (ev.origin === APP_URL && ev.data === "pockt:received") { clearInterval(timer); markSent(payload); }
+        if (ev.origin === APP_ORIGIN && ev.data === "pockt:received") { clearInterval(timer); markSent(payload); }
       });
       setStatus(copied
         ? "Opening Pockt. If it asks, tap “Paste sync data” there."

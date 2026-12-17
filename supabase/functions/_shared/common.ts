@@ -31,8 +31,13 @@ export async function userIdFrom(req: Request): Promise<string | null> {
   return data.user?.id ?? null;
 }
 
-/** True when the request carries the service role key (used by the scheduled job). */
+/**
+ * True when the request comes from the scheduled sorting job: either the shared cron secret
+ * (set up automatically by the GitHub deploy) or the service role key (manual setup).
+ */
 export function isServiceCall(req: Request): boolean {
+  const cron = Deno.env.get("POCKT_CRON_SECRET");
+  if (cron && req.headers.get("x-pockt-cron") === cron) return true;
   const auth = req.headers.get("Authorization") ?? "";
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   return !!key && auth === `Bearer ${key}`;
