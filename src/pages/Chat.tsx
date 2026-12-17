@@ -55,10 +55,8 @@ export function Chat() {
         let chips = subs.map((s) => ({ path: s.path, count: s.count as number | undefined }));
         if (range) {
           // Only sub-topics that have saves in the range, with counts for the range.
-          const inRange = await api.posts({ topic: path, range, limit: 500 });
-          chips = subs
-            .map((s) => ({ path: s.path, count: inRange.filter((p) => p.topics.some((t) => t === s.path || t.startsWith(s.path + "/"))).length }))
-            .filter((c) => c.count > 0);
+          const counts = await api.rangeTopicCounts(range, path);
+          chips = subs.map((s) => ({ path: s.path, count: counts[s.path] ?? 0 })).filter((c) => c.count > 0);
         }
         if (chips.length > 1) {
           setMessages((m) => [...m, user, { role: "assistant", content: `What about ${topicName(path)}?`, topics: [...chips, { path: `${path}|all` }], range }]);

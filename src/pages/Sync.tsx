@@ -46,7 +46,7 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
 
   // The sync itself happens in the browser; when you come back to the app, show the result.
   useEffect(() => {
-    const load = () => api.stats().then((s) => setLastSync(s.lastSync)).catch(() => setLastSync(null));
+    const load = () => api.lastSync().then(setLastSync).catch(() => setLastSync(null));
     load();
     return onReturnToApp(load);
   }, [phase.kind]);

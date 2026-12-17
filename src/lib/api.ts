@@ -5,7 +5,7 @@ import { ymd } from "./dates";
 import { demoApi } from "./demo";
 
 /** range: only posts saved in these dates (posts with an unknown save date are left out). */
-export type PostFilter = { topic?: string; kind?: Kind | "videos"; query?: string; range?: DateRange | null; limit?: number };
+export type PostFilter = { topic?: string; kind?: Kind | "videos"; query?: string; range?: DateRange | null; limit?: number; offset?: number };
 export type ChatReply = { reply: string; topics: ChatTopic[]; posts: Post[]; range: DateRange | null; undated: number };
 
 export interface Api {
@@ -22,6 +22,9 @@ export interface Api {
   posts(filter?: PostFilter): Promise<Post[]>;
   postsByCodes(codes: string[]): Promise<Post[]>;
   stats(): Promise<Stats & { byKind: Record<Kind, number>; lastSync: string | null }>;
+  lastSync(): Promise<string | null>;
+  /** Posts saved in a date range per topic (sub-topics counted in their parents). */
+  rangeTopicCounts(range: DateRange, within?: string): Promise<Record<string, number>>;
   importPayload(p: SyncPayload, onProgress: (done: number, total: number) => void): Promise<ImportResult>;
   sortStep(): Promise<{ sorted: number; remaining: number; rateLimited: boolean }>;
   chat(history: ChatMessage[]): Promise<ChatReply>;
@@ -29,6 +32,13 @@ export interface Api {
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+
+/** A date range as times, using the phone's own time zone for day boundaries. */
+function rangeBounds(range: DateRange) {
+  const from = new Date(range.from + "T00:00:00").toISOString();
+  const to = new Date(new Date(range.to + "T00:00:00").getTime() + 86_400_000).toISOString();
+  return { from, to };
+}
 
 function supabaseApi(url: string, anonKey: string): Api {
   // PKCE: sign-in links come back as ?code=…, which leaves the #/ page address alone.
@@ -100,24 +110,24 @@ function supabaseApi(url: string, anonKey: string): Api {
     },
 
     async posts(filter = {}) {
-      let q = sb.from("posts").select(SELECT).is("removed_at", null).order("created_at", { ascending: false }).limit(filter.limit ?? 200);
+      // Date and topic filters run in the database as joins, so they work at any size.
+      let select = SELECT;
+      if (filter.range) select += ", hit:saves!inner(saved_at)";
+      if (filter.topic) select += ", tp:post_topics!inner(topic_id)";
+      const limit = filter.limit ?? 60, offset = filter.offset ?? 0;
+      let q = sb.from("posts").select(select).is("removed_at", null)
+        .order("created_at", { ascending: false }).order("id").range(offset, offset + limit - 1);
       if (filter.range) {
-        // Day boundaries in the phone's own time zone.
-        const from = new Date(filter.range.from + "T00:00:00").toISOString();
-        const to = new Date(new Date(filter.range.to + "T00:00:00").getTime() + 86_400_000).toISOString();
-        const { data: hits } = await sb.from("saves").select("post_id").neq("precision", "unknown").gte("saved_at", from).lt("saved_at", to);
-        const ids = [...new Set((hits ?? []).map((h) => h.post_id))];
-        if (!ids.length) return [];
-        q = q.in("id", ids.slice(0, 500));
+        const { from, to } = rangeBounds(filter.range);
+        q = q.neq("hit.precision", "unknown").gte("hit.saved_at", from).lt("hit.saved_at", to);
       }
       if (filter.kind === "videos") q = q.in("kind", ["video", "reel"]);
       else if (filter.kind) q = q.eq("kind", filter.kind);
       if (filter.topic) {
-        const { data: ids } = await sb.from("topics").select("id").or(`path.eq.${quote(filter.topic)},path.like.${quote(filter.topic + "/%")}`);
-        const { data: links } = await sb.from("post_topics").select("post_id").in("topic_id", (ids ?? []).map((t) => t.id));
-        const postIds = [...new Set((links ?? []).map((l) => l.post_id))];
-        if (!postIds.length) return [];
-        q = q.in("id", postIds.slice(0, 300));
+        const { data: ids, error } = await sb.from("topics").select("id").or(`path.eq.${quote(filter.topic)},path.like.${quote(filter.topic + "/%")}`);
+        if (error) throw error;
+        if (!ids?.length) return [];
+        q = q.in("tp.topic_id", ids.map((t) => t.id));
       }
       if (filter.query) {
         const s = filter.query.replace(/[%,()]/g, " ").trim();
@@ -126,6 +136,17 @@ function supabaseApi(url: string, anonKey: string): Api {
       const { data, error } = await q;
       if (error) throw error;
       return toPosts(data as unknown as Row[]);
+    },
+
+    async rangeTopicCounts(range, within) {
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session) throw new Error("Please sign in again.");
+      const { from, to } = rangeBounds(range);
+      const { data, error } = await sb.rpc("range_summary", { p_user: session.user.id, p_from: from, p_to: to, p_topics: within ? [within] : [] });
+      if (error) throw error;
+      const out: Record<string, number> = {};
+      for (const t of (data as { topics: { path: string; count: number }[] }).topics) out[t.path] = t.count;
+      return out;
     },
 
     async postsByCodes(codes) {
@@ -137,15 +158,22 @@ function supabaseApi(url: string, anonKey: string): Api {
     },
 
     async stats() {
-      const [{ data, error }, { data: last }] = await Promise.all([
-        sb.from("posts").select("kind, status").is("removed_at", null),
-        sb.from("saves").select("saved_at").eq("source", "sync").order("saved_at", { ascending: false }).limit(1),
-      ]);
+      // Counted in the database: the API returns at most 1,000 rows, so never count rows here.
+      const [{ data, error }, lastSync] = await Promise.all([sb.rpc("post_stats"), this.lastSync()]);
       if (error) throw error;
       const byKind: Record<Kind, number> = { image: 0, carousel: 0, video: 0, reel: 0, post: 0 };
       const s = { total: 0, pending: 0, sorted: 0, failed: 0 };
-      for (const r of data ?? []) { s.total++; s[r.status as "pending"]++; byKind[r.kind as Kind]++; }
-      return { ...s, byKind, lastSync: last?.[0] ? ymd(new Date(last[0].saved_at)) : null };
+      for (const r of (data ?? []) as { kind: Kind; status: "pending" | "sorted" | "failed"; n: number }[]) {
+        const n = Number(r.n);
+        s.total += n; s[r.status] += n; byKind[r.kind] += n;
+      }
+      return { ...s, byKind, lastSync };
+    },
+
+    async lastSync() {
+      const { data, error } = await sb.from("saves").select("saved_at").eq("source", "sync").order("saved_at", { ascending: false }).limit(1);
+      if (error) throw error;
+      return data?.[0] ? ymd(new Date(data[0].saved_at)) : null;
     },
 
     async importPayload(p, onProgress) {

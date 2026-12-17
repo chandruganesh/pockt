@@ -478,3 +478,5 @@ html[data-mode="light"] .post:hover, html[data-mode="light"] .composer { box-sha
 .account-text { display: flex; flex-direction: column; min-width: 0; }
 .account-text b { overflow-wrap: anywhere; }
 .signin-links { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+
+.show-more { width: 100%; margin-top: 16px; }

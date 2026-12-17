@@ -155,7 +155,18 @@ export const demoApi: Api = {
       const s = filter.query.toLowerCase();
       list = list.filter((p) => p.summary!.toLowerCase().includes(s) || p.username!.includes(s) || p.topics.some((t) => t.toLowerCase().includes(s)));
     }
-    return [...list].sort((a, b) => b.saves[0].at.localeCompare(a.saves[0].at)).slice(0, filter.limit ?? 200);
+    const offset = filter.offset ?? 0;
+    return [...list].sort((a, b) => b.saves[0].at.localeCompare(a.saves[0].at)).slice(offset, offset + (filter.limit ?? 60));
+  },
+  async lastSync() { return "2026-12-16"; },
+  async rangeTopicCounts(range, within) {
+    const out: Record<string, number> = {};
+    for (const p of POSTS.filter((p) => postInRange(p, range) && (!within || inTopic(p, within)))) {
+      const seen = new Set<string>();
+      for (const t of p.topics) { const parts = t.split("/"); for (let i = 1; i <= parts.length; i++) seen.add(parts.slice(0, i).join("/")); }
+      for (const k of seen) out[k] = (out[k] ?? 0) + 1;
+    }
+    return out;
   },
   async postsByCodes(codes) { return codes.map((c) => POSTS.find((p) => p.code === c)!).filter(Boolean); },
   async stats() {

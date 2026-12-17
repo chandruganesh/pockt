@@ -83,19 +83,23 @@ ${messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.
     // ----- Date question: filter and group here, exactly -----
     if (DATE_RE.test(out.date_from) && DATE_RE.test(out.date_to)) {
       const range = out.date_from <= out.date_to ? { from: out.date_from, to: out.date_to } : { from: out.date_to, to: out.date_from };
-      const inTopic = (p: Row) => !chosenTopics.length || pathsOf(p).some((x) => chosenTopics.some((t) => x === t || x.startsWith(t + "/")));
-      const matches = posts.filter((p) => inTopic(p) && (p.saves ?? []).some((s) =>
-        s.precision !== "unknown" && s.saved_at.slice(0, 10) >= range.from && s.saved_at.slice(0, 10) <= range.to));
-      const undated = posts.filter((p) => inTopic(p) && (p.saves ?? []).length > 0 && p.saves.every((s) => s.precision === "unknown")).length;
-      const groups = groupByTopic(matches.map(pathsOf), chosenTopics);
+      // Counted in the database across every post, not just the recent ones listed above.
+      const next = (d: string) => new Date(Date.parse(d + "T00:00:00Z") + 86_400_000).toISOString();
+      const { data: sum, error: sumErr } = await db.rpc("range_summary", {
+        p_user: uid, p_from: range.from + "T00:00:00Z", p_to: next(range.to), p_topics: chosenTopics,
+      });
+      if (sumErr) throw sumErr;
+      const summary = sum as { total: number; unsorted: number; undated: number; codes: string[]; topics: { path: string; count: number }[] };
+      const groups = topicLevel(summary.topics, chosenTopics);
+      const unsortedNote = summary.unsorted ? ` ${summary.unsorted.toLocaleString()} of them ${summary.unsorted === 1 ? "isn't" : "aren't"} sorted into topics yet.` : "";
       return json({
-        reply: matches.length
-          ? `You saved ${matches.length} post${matches.length === 1 ? "" : "s"} in that time${chosenTopics.length ? " on that topic" : ""}. Here they are by topic:`
+        reply: summary.total
+          ? `You saved ${summary.total.toLocaleString()} post${summary.total === 1 ? "" : "s"} in that time${chosenTopics.length ? " on that topic" : ""}.${groups.length ? " Here they are by topic:" : ""}${unsortedNote}`
           : "I couldn't find anything you saved in that time.",
         range,
         topics: groups,
-        posts: matches.length <= 12 ? matches.map((p) => p.code) : [],
-        undated,
+        posts: summary.total <= 12 ? summary.codes : [],
+        undated: summary.undated,
       });
     }
 
@@ -118,24 +122,15 @@ ${messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.
 });
 
 /**
- * Counts posts per topic, at the level that best splits them: top-level topics,
- * or one level down when everything sits under one topic (or a topic was chosen).
+ * Picks the topic level that best splits the posts: top-level topics, or one
+ * level down when everything sits under one topic (or a topic was chosen).
+ * counts already include sub-topics in their parents.
  */
-function groupByTopic(postPaths: string[][], within: string[]) {
+function topicLevel(counts: { path: string; count: number }[], within: string[]) {
   const base = within.length === 1 ? within[0].split("/").length : 0;
-  const count = (depth: number) => {
-    const m = new Map<string, number>();
-    for (const paths of postPaths) {
-      const seen = new Set<string>();
-      for (const p of paths) {
-        const parts = p.split("/");
-        seen.add(parts.slice(0, Math.min(depth, parts.length)).join("/"));
-      }
-      for (const k of seen) m.set(k, (m.get(k) ?? 0) + 1);
-    }
-    return m;
-  };
-  let groups = count(base + 1);
-  if (groups.size === 1) groups = count(base + 2);
-  return [...groups.entries()].sort((a, b) => b[1] - a[1]).map(([path, n]) => ({ path, count: n }));
+  const under = (p: string) => !within.length || within.some((w) => p === w || p.startsWith(w + "/"));
+  const at = (depth: number) => counts.filter((c) => c.path.split("/").length === depth && under(c.path) && c.count > 0);
+  let groups = at(base + 1);
+  if (groups.length === 1) { const deeper = at(base + 2); if (deeper.length) groups = deeper; }
+  return groups.sort((a, b) => b.count - a.count).map(({ path, count }) => ({ path, count }));
 }

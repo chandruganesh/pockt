@@ -21,17 +21,35 @@ export function Home() {
   const [recent, setRecent] = useState<Post[]>([]);
   const [stats, setStats] = useState<Stats | null>(() => readCache<Stats>("stats"));
   const [tick, setTick] = useState(0);
-  const [offline, setOffline] = useState(false);
+  const [loadIssue, setLoadIssue] = useState<null | "offline" | "slow">(null);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Post[] | null>(null);
   const sorting = useSorting();
 
   useEffect(() => {
-    Promise.all([api.topics(), api.posts({ limit: 6 }), api.stats()]).then(([t, r, s]) => {
-      setTopics(t); setRecent(r); setStats(s); setOffline(false);
-      writeCache("topics", t); writeCache("stats", s);
-    }).catch(() => { setOffline(true); setTopics((t) => t ?? []); });
+    // Each part loads on its own, so one slow request doesn't blank the screen.
+    // A failure only counts as "offline" when the phone really has no connection.
+    let cancelled = false, retry: ReturnType<typeof setTimeout> | undefined;
+    const load = (attempt: number) => {
+      Promise.allSettled([api.topics(), api.posts({ limit: 6 }), api.stats()]).then(([t, r, s]) => {
+        if (cancelled) return;
+        if (t.status === "fulfilled") { setTopics(t.value); writeCache("topics", t.value); } else setTopics((x) => x ?? []);
+        if (r.status === "fulfilled") setRecent(r.value);
+        if (s.status === "fulfilled") { setStats(s.value); writeCache("stats", s.value); }
+        const failed = [t, r, s].some((x) => x.status === "rejected");
+        setLoadIssue(!failed ? null : !navigator.onLine ? "offline" : "slow");
+        if (failed && attempt < 4) retry = setTimeout(() => load(attempt + 1), 3000 * (attempt + 1));
+      });
+    };
+    load(0);
+    return () => { cancelled = true; clearTimeout(retry); };
   }, [sorting.sorted, tick]);
+
+  useEffect(() => {
+    const back = () => setTick((n) => n + 1);
+    window.addEventListener("online", back);
+    return () => window.removeEventListener("online", back);
+  }, []);
 
   // Coming back from a sync in the browser: refresh so the new posts appear.
   useEffect(() => onReturnToApp(() => setTick((n) => n + 1)), []);
@@ -61,9 +79,9 @@ export function Home() {
         <h1 className="hero-title">Your <span className="grad">Pockt</span></h1>
         {stats && (
           <dl className="hero-stats">
-            <div><dt>Saved</dt><dd>{stats.total}</dd></div>
+            <div><dt>Saved</dt><dd>{stats.total.toLocaleString()}</dd></div>
             <div><dt>Topics</dt><dd>{(topics ?? []).filter((t) => t.count > 0).length}</dd></div>
-            <div><dt>Sorted</dt><dd>{stats.total ? Math.round((stats.sorted / stats.total) * 100) : 0}%</dd></div>
+            <div><dt>Sorted</dt><dd>{percent(stats.sorted, stats.total)}</dd></div>
           </dl>
         )}
       </header>
@@ -81,7 +99,8 @@ export function Home() {
         </section>
       ) : (
         <>
-          {offline && <p className="notice" role="status">You're offline. Showing your last saved topics; posts load when you're back online.</p>}
+          {loadIssue === "offline" && <p className="notice" role="status">You're offline. Showing your last saved topics; posts load when you're back online.</p>}
+          {loadIssue === "slow" && <p className="notice" role="status">Pockt's server is slow to answer right now, often while a big upload is running. Showing what loaded; trying again by itself.</p>}
           {(sorting.running || (stats && stats.pending > 0)) && (
             <div className="notice pulse" role="status">
               <strong>{sorting.waiting ? "Pausing for the AI's limit, then continuing…" : "Sorting your posts into topics…"}</strong>
@@ -100,7 +119,7 @@ export function Home() {
                 {kinds.map(([k, label, icon, n]) => (
                   <a key={k} className="type-card" href={`#/type/${k}`}>
                     <span className="type-icon"><Icon name={icon} size={20} /></span>
-                    <span className="type-count">{n}</span>
+                    <span className="type-count">{n.toLocaleString()}</span>
                     <span className="type-label">{label}</span>
                   </a>
                 ))}
@@ -115,7 +134,7 @@ export function Home() {
                 {roots.map((t, i) => (
                   <li key={t.path} className={i === 0 ? "wide" : ""} style={{ "--mix": `${(i * 37) % 100}%` } as React.CSSProperties}>
                     <a className="topic-card" href={topicHref(t.path)}>
-                      <span className="topic-card-count" aria-label={`${t.count} posts`}>{t.count}</span>
+                      <span className="topic-card-count" aria-label={`${t.count} posts`}>{t.count.toLocaleString()}</span>
                       <span className="topic-card-name">{t.name}</span>
                       <span className="topic-card-subs">
                         {childrenOf(t.path).slice(0, i === 0 ? 6 : 3).map((c) => <span key={c.path}>{c.name}</span>)}
@@ -166,4 +185,11 @@ function sortingLine(stats: { total: number; pending: number; sorted: number } |
   const days = left / FREE_POSTS_PER_DAY;
   const eta = left < 300 ? "" : days < 1 ? " Done within a day on the free plan." : ` About ${Math.ceil(days)} days on the free plan.`;
   return `${done.toLocaleString()} of ${stats.total.toLocaleString()} sorted (${pct}%). Newest saves go first.${eta} You can browse everything meanwhile.`;
+}
+
+/** "0%" only when nothing is done; a little progress shows as "<1%". */
+function percent(done: number, total: number): string {
+  if (!total || !done) return "0%";
+  const p = Math.floor((done / total) * 100);
+  return p === 0 ? "<1%" : `${p}%`;
 }
