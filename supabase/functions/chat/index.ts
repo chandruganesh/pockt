@@ -6,7 +6,7 @@ import { adminClient, corsHeaders, json, userIdFrom } from "../_shared/common.ts
 import { generateJson, RateLimited } from "../_shared/gemini.ts";
 
 type Msg = { role: "user" | "assistant"; content: string };
-type Save = { saved_at: string; precision: "exact" | "window" | "unknown" };
+type Save = { saved_at: string; precision: "exact" | "window" | "estimated" | "unknown" };
 type Row = { code: string; kind: string; username: string | null; summary: string | null; saves: Save[]; post_topics: { topics: { path: string } | null }[] };
 
 const SCHEMA = {
@@ -47,7 +47,7 @@ Deno.serve(async (req) => {
   const posts = (rows ?? []) as unknown as Row[];
   const pathsOf = (p: Row) => (p.post_topics ?? []).map((pt) => pt.topics?.path).filter((x): x is string => !!x);
   const savedText = (p: Row) => (p.saves ?? []).map((s) =>
-    s.precision === "unknown" ? `before ${s.saved_at.slice(0, 10)}` : s.saved_at.slice(0, 10)).join(", ");
+    s.precision === "unknown" ? `before ${s.saved_at.slice(0, 10)}` : s.precision === "estimated" ? `around ${s.saved_at.slice(0, 10)}` : s.saved_at.slice(0, 10)).join(", ");
 
   const topicLines = (topics ?? []).filter((t) => t.post_count > 0).map((t) => `${t.path.replaceAll("/", " / ")} (${t.post_count})`);
   const postLines = posts.slice(0, 400).map((p) =>
@@ -89,12 +89,17 @@ ${messages.map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.
         p_user: uid, p_from: range.from + "T00:00:00Z", p_to: next(range.to), p_topics: chosenTopics,
       });
       if (sumErr) throw sumErr;
+      const { data: estimated } = await db.rpc("range_estimated", {
+        p_user: uid, p_from: range.from + "T00:00:00Z", p_to: next(range.to), p_topics: chosenTopics,
+      });
       const summary = sum as { total: number; unsorted: number; undated: number; codes: string[]; topics: { path: string; count: number }[] };
       const groups = topicLevel(summary.topics, chosenTopics);
+      const est = Number(estimated ?? 0);
+      const estimateNote = est ? ` ${est === summary.total ? "These dates are" : `${est.toLocaleString()} of these dates are`} estimated from when the posts were published, so they may be a day or two early.` : "";
       const unsortedNote = summary.unsorted ? ` ${summary.unsorted.toLocaleString()} of them ${summary.unsorted === 1 ? "isn't" : "aren't"} sorted into topics yet.` : "";
       return json({
         reply: summary.total
-          ? `You saved ${summary.total.toLocaleString()} post${summary.total === 1 ? "" : "s"} in that time${chosenTopics.length ? " on that topic" : ""}.${groups.length ? " Here they are by topic:" : ""}${unsortedNote}`
+          ? `You saved ${summary.total.toLocaleString()} post${summary.total === 1 ? "" : "s"} in that time${chosenTopics.length ? " on that topic" : ""}.${groups.length ? " Here they are by topic:" : ""}${unsortedNote}${estimateNote}`
           : "I couldn't find anything you saved in that time.",
         range,
         topics: groups,

@@ -13,7 +13,7 @@ export type Post = {
 };
 
 /** When a post was saved, and how sure we are (see supabase/migrations/0001_init.sql). */
-export type SaveInfo = { at: string; after: string | null; precision: "exact" | "window" | "unknown" };
+export type SaveInfo = { at: string; after: string | null; precision: "exact" | "window" | "estimated" | "unknown" };
 
 export type DateRange = { from: string; to: string }; // YYYY-MM-DD, inclusive
 

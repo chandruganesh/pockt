@@ -116,7 +116,7 @@ function supabaseApi(url: string, anonKey: string): Api {
       if (filter.topic) select += ", tp:post_topics!inner(topic_id)";
       const limit = filter.limit ?? 60, offset = filter.offset ?? 0;
       let q = sb.from("posts").select(select).is("removed_at", null)
-        .order("created_at", { ascending: false }).order("id").range(offset, offset + limit - 1);
+        .order("priority", { ascending: false }).order("created_at", { ascending: false }).order("id").range(offset, offset + limit - 1);
       if (filter.range) {
         const { from, to } = rangeBounds(filter.range);
         q = q.neq("hit.precision", "unknown").gte("hit.saved_at", from).lt("hit.saved_at", to);

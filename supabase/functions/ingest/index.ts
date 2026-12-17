@@ -138,6 +138,11 @@ Deno.serve(async (req) => {
     for (const p of data ?? []) saveRows.push({ post_id: p.id, when: syncSave() });
   }
   await storeSaves(db, uid, source, saveRows);
+  // A first sync can't know save dates: estimate them from save order and publish dates.
+  if (saveRows.some((r) => r.when.precision === "unknown")) {
+    const { error: estErr } = await db.rpc("estimate_save_dates", { p_user: uid });
+    if (estErr) console.warn("estimating save dates failed:", estErr.message);
+  }
 
   // No longer in Saved: keep the post, but hide it.
   const removed = (body.removed ?? []).filter((c) => CODE_RE.test(c)).slice(0, 2000);
@@ -161,7 +166,7 @@ async function pool<T>(items: T[], limit: number, fn: (item: T) => PromiseLike<u
 
 type SaveRow = {
   post_id: string;
-  when: { saved_at: string; saved_after: string | null; precision: "exact" | "window" | "unknown" };
+  when: { saved_at: string; saved_after: string | null; precision: "exact" | "window" | "estimated" | "unknown" };
 };
 
 /**
@@ -173,11 +178,13 @@ async function storeSaves(db: ReturnType<typeof adminClient>, uid: string, sourc
   if (!rows.length) return;
   const exact = rows.filter((r) => r.when.precision === "exact");
   if (exact.length) {
-    const { data: rough } = await db.from("saves").select("id, post_id, saved_at, saved_after")
+    const { data: rough } = await db.from("saves").select("id, post_id, saved_at, saved_after, precision")
       .in("post_id", exact.map((r) => r.post_id)).neq("precision", "exact");
     const DAY = 86_400_000;
     const replace = (rough ?? []).filter((old) => exact.some((r) => {
       if (r.post_id !== old.post_id) return false;
+      // An estimate is only a stand-in until the real date is known.
+      if (old.precision === "estimated") return true;
       const t = Date.parse(r.when.saved_at);
       return t <= Date.parse(old.saved_at) + DAY && (!old.saved_after || t >= Date.parse(old.saved_after) - DAY);
     }));

@@ -21,12 +21,14 @@ function day(d: Date, withYear: boolean) {
   return (withYear ? dayYearFmt : dayFmt).format(d);
 }
 
-/** "Saved 3 Oct, 2:32 pm", "Saved 28 Oct – 3 Nov" or "Saved before 11 Dec". */
+/** "Saved 3 Oct, 2:32 pm", "Saved 28 Oct – 3 Nov", "Saved around 3 Oct" or "Saved before 11 Dec". */
 export function describeSave(s: SaveInfo): string {
   const at = new Date(s.at);
   const otherYear = at.getFullYear() !== new Date().getFullYear();
   if (s.precision === "exact") return `Saved ${day(at, otherYear)}, ${timeFmt.format(at)}`;
   if (s.precision === "unknown") return `Saved before ${day(at, otherYear)}`;
+  // Worked out from the order of saves and when posts were published; it's the earliest possible day.
+  if (s.precision === "estimated") return `Saved around ${day(at, otherYear)}`;
   if (s.after) {
     const after = new Date(s.after);
     if (ymd(after) === ymd(at)) return `Saved ${day(at, otherYear)}`;
