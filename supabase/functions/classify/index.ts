@@ -82,7 +82,8 @@ Deno.serve(async (req) => {
         await db.from("post_topics").delete().eq("post_id", post.id);
         await db.from("post_topics").insert(topicIds.map((topic_id) => ({ post_id: post.id, topic_id, user_id: userId })));
         await db.from("posts").update({
-          status: "sorted", summary: (a.summary ?? "").slice(0, 300), media: {}, attempts: post.attempts + 1,
+          status: "sorted", sorted_at: new Date().toISOString(),
+          summary: Array.from((a.summary ?? "").replace(/\u0000/g, "")).slice(0, 300).join(""), media: {}, attempts: post.attempts + 1,
         }).eq("id", post.id);
         sorted++;
       }
@@ -173,7 +174,7 @@ async function fetchBytes(url: string, max: number) {
 
 function normalisePaths(raw: string[]): string[][] {
   return (raw ?? []).slice(0, 2).map((p) =>
-    p.split("/").map((s) => s.trim().replace(/\s+/g, " ").slice(0, 40)).filter(Boolean).slice(0, MAX_DEPTH)
+    p.split("/").map((s) => s.trim().replace(/\s+/g, " ").replace(/\u0000/g, "")).map((s) => Array.from(s).slice(0, 40).join("")).filter(Boolean).slice(0, MAX_DEPTH)
   ).filter((p) => p.length > 0);
 }
 

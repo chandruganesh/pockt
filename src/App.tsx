@@ -7,7 +7,9 @@ import { useRoute } from "./lib/router";
 import { startSorting } from "./lib/sorting";
 import { setUploadsEnabled } from "./lib/uploads";
 import { UploadBar } from "./components/AppBits";
-import { TopicPage, TypePage } from "./pages/Browse";
+import { LibraryPage, TopicPage } from "./pages/Browse";
+import { SortingPage } from "./pages/Sorting";
+import { TopicsPage } from "./pages/Topics";
 import { Chat } from "./pages/Chat";
 import { Home } from "./pages/Home";
 import { Settings } from "./pages/Settings";
@@ -15,7 +17,7 @@ import { SetNewPassword, SignIn } from "./pages/SignIn";
 import { Sync } from "./pages/Sync";
 
 const NAV = [
-  { href: "#/", label: "Home", icon: "home", match: (p: string) => p === "/" || p.startsWith("/topic") || p.startsWith("/type") },
+  { href: "#/", label: "Home", icon: "home", match: (p: string) => p === "/" || p.startsWith("/topic") || p.startsWith("/type") || p === "/library" || p === "/sorting" },
   { href: "#/chat", label: "Ask", icon: "chat", match: (p: string) => p === "/chat" },
   { href: "#/sync", label: "Sync", icon: "sync", match: (p: string) => p === "/sync" || p === "/import" },
   { href: "#/settings", label: "Settings", icon: "settings", match: (p: string) => p === "/settings" },
@@ -53,7 +55,10 @@ export default function App() {
   const p = route.path;
   let page;
   if (p.startsWith("/topic/")) page = <TopicPage path={decodeURIComponent(p.slice(7))} />;
-  else if (p.startsWith("/type/")) page = <TypePage kind={p.slice(6) as KindFilter} />;
+  else if (p.startsWith("/type/")) page = <LibraryPage kind={p.slice(6) as KindFilter} />;
+  else if (p === "/library") page = <LibraryPage />;
+  else if (p === "/topics") page = <TopicsPage />;
+  else if (p === "/sorting") page = <SortingPage />;
   else if (p === "/chat") page = <Chat />;
   else if (p === "/sync") page = <Sync autoReceive={false} />;
   else if (p === "/import") page = <Sync autoReceive />;

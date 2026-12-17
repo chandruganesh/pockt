@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { InstallCard, SyncStatus } from "../components/AppBits";
+import { FREE_POSTS_PER_DAY } from "./Sorting";
 import { Icon } from "../components/Icon";
 import { PostList } from "../components/PostCard";
 import { api } from "../lib/api";
@@ -78,11 +79,11 @@ export function Home() {
         </div>
         <h1 className="hero-title">Your <span className="grad">Pockt</span></h1>
         {stats && (
-          <dl className="hero-stats">
-            <div><dt>Saved</dt><dd>{stats.total.toLocaleString()}</dd></div>
-            <div><dt>Topics</dt><dd>{(topics ?? []).filter((t) => t.count > 0).length}</dd></div>
-            <div><dt>Sorted</dt><dd>{percent(stats.sorted, stats.total)}</dd></div>
-          </dl>
+          <nav className="hero-stats" aria-label="Your Pockt at a glance">
+            <a href="#/library"><span className="hs-label">Saved</span><span className="hs-value">{stats.total.toLocaleString()}</span><span className="hs-go">See all<Icon name="chevron" size={14} /></span></a>
+            <a href="#/topics"><span className="hs-label">Topics</span><span className="hs-value">{(topics ?? []).filter((t) => t.count > 0).length.toLocaleString()}</span><span className="hs-go">Tree<Icon name="chevron" size={14} /></span></a>
+            <a href="#/sorting"><span className="hs-label">Sorted</span><span className="hs-value">{percent(stats.sorted, stats.total)}</span><span className="hs-go">Progress<Icon name="chevron" size={14} /></span></a>
+          </nav>
         )}
       </header>
 
@@ -175,7 +176,6 @@ function Onboarding() {
 }
 
 // Free Gemini (Flash-Lite): about 500 requests a day × 10 posts each.
-const FREE_POSTS_PER_DAY = 5000;
 
 function sortingLine(stats: { total: number; pending: number; sorted: number } | null, remaining: number): string {
   const left = remaining || stats?.pending || 0;

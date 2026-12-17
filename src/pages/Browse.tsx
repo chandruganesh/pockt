@@ -1,19 +1,14 @@
 import { useEffect, useState } from "react";
-import { DateFilter } from "../components/DateFilter";
 import { Icon } from "../components/Icon";
-import { KindTabs, type KindFilter } from "../components/Kinds";
-import { PostList } from "../components/PostCard";
+import { type KindFilter } from "../components/Kinds";
+import { Library } from "../components/Library";
 import { api } from "../lib/api";
-import { usePagedPosts } from "../lib/usePagedPosts";
 import { topicHref } from "../lib/router";
-import type { DateRange, Topic } from "../lib/types";
+import type { Topic } from "../lib/types";
 
 /** A topic at any depth: breadcrumbs, its sub-topics, and the posts inside it. */
 export function TopicPage({ path }: { path: string }) {
   const [topics, setTopics] = useState<Topic[]>([]);
-  const [kind, setKind] = useState<KindFilter>("");
-  const [range, setRange] = useState<DateRange | null>(null);
-  const paged = usePagedPosts({ topic: path, kind: kind || undefined, range });
 
   useEffect(() => { api.topics().then(setTopics).catch(() => {}); }, []);
 
@@ -57,42 +52,19 @@ export function TopicPage({ path }: { path: string }) {
 
       <section aria-labelledby="posts-h">
         <h2 id="posts-h" className="section-title">{subs.length ? "All posts in this topic" : "Posts"}</h2>
-        <KindTabs value={kind} onChange={setKind} />
-        <DateFilter value={range} onChange={setRange} />
-        <Paged {...paged} empty={range ? "Nothing saved here in those dates." : "No posts of this type here."} />
+        <Library topic={path} />
       </section>
     </>
   );
 }
 
-/** Everything of one type: images, carousels, or videos & reels. */
-export function TypePage({ kind }: { kind: KindFilter }) {
-  const [value, setValue] = useState<KindFilter>(kind);
-  const [range, setRange] = useState<DateRange | null>(null);
-  const paged = usePagedPosts({ kind: value || undefined, range });
+/** Every saved post, or one type of post, with sort, dates and view options. */
+export function LibraryPage({ kind = "" }: { kind?: KindFilter }) {
   return (
     <>
-      <nav aria-label="Breadcrumb" className="crumbs"><ol><li><a href="#/">Home</a></li><li><span aria-current="page">By type</span></li></ol></nav>
-      <header className="page-head"><h1>By type</h1></header>
-      <KindTabs value={value} onChange={setValue} />
-      <DateFilter value={range} onChange={setRange} />
-      <Paged {...paged} empty={range ? "Nothing saved in those dates." : undefined} />
-    </>
-  );
-}
-
-/** A post list that grows a page at a time. */
-function Paged({ posts, more, loading, error, showMore, retry, empty }: ReturnType<typeof usePagedPosts> & { empty?: string }) {
-  if (!posts) return <p className="muted" role="status">Loading…</p>;
-  return (
-    <>
-      {posts.length > 0 || !error ? <PostList posts={posts} empty={empty} /> : null}
-      {error && <p className="notice" role="alert">{error} <button type="button" className="link-btn" onClick={retry}>Try again</button></p>}
-      {more && !error && (
-        <button type="button" className="btn show-more" onClick={showMore} disabled={loading}>
-          {loading ? "Loading…" : `Show more (${posts.length.toLocaleString()} shown)`}
-        </button>
-      )}
+      <nav aria-label="Breadcrumb" className="crumbs"><ol><li><a href="#/">Home</a></li><li><span aria-current="page">Your saves</span></li></ol></nav>
+      <header className="page-head"><h1>Your saves</h1></header>
+      <Library kind={kind} />
     </>
   );
 }

@@ -1,11 +1,11 @@
 import { appBaseUrl } from "./pwa";
 import { createClient, type Session } from "@supabase/supabase-js";
-import type { ChatMessage, ChatTopic, DateRange, ImportResult, Kind, Post, SaveInfo, Stats, SyncPayload, Topic } from "./types";
+import type { ChatMessage, ChatTopic, DateRange, ImportResult, Kind, Post, PostSort, SaveInfo, SortingOverview, Stats, SyncPayload, Topic } from "./types";
 import { ymd } from "./dates";
 import { demoApi } from "./demo";
 
 /** range: only posts saved in these dates (posts with an unknown save date are left out). */
-export type PostFilter = { topic?: string; kind?: Kind | "videos"; query?: string; range?: DateRange | null; limit?: number; offset?: number };
+export type PostFilter = { topic?: string; kind?: Kind | "videos"; query?: string; range?: DateRange | null; limit?: number; offset?: number; sort?: PostSort; status?: "sorted" };
 export type ChatReply = { reply: string; topics: ChatTopic[]; posts: Post[]; range: DateRange | null; undated: number };
 
 export interface Api {
@@ -23,6 +23,9 @@ export interface Api {
   postsByCodes(codes: string[]): Promise<Post[]>;
   stats(): Promise<Stats & { byKind: Record<Kind, number>; lastSync: string | null }>;
   lastSync(): Promise<string | null>;
+  /** How many posts match a filter (same filters as posts()). */
+  countPosts(filter?: PostFilter): Promise<number>;
+  sortingOverview(): Promise<SortingOverview>;
   /** Posts saved in a date range per topic (sub-topics counted in their parents). */
   rangeTopicCounts(range: DateRange, within?: string): Promise<Record<string, number>>;
   importPayload(p: SyncPayload, onProgress: (done: number, total: number) => void): Promise<ImportResult>;
@@ -56,10 +59,10 @@ function supabaseApi(url: string, anonKey: string): Api {
 
   type Row = {
     id: string; code: string; kind: Kind; username: string | null; summary: string | null;
-    thumb_path: string | null; status: Post["status"];
+    thumb_path: string | null; status: Post["status"]; taken_at?: string | null; sorted_at?: string | null;
     saves: { saved_at: string; saved_after: string | null; precision: SaveInfo["precision"] }[]; post_topics: { topics: { path: string } | null }[];
   };
-  const SELECT = "id, code, kind, username, summary, thumb_path, status, created_at, saves(saved_at, saved_after, precision), post_topics(topics(path))";
+  const SELECT = "id, code, kind, username, summary, thumb_path, status, created_at, taken_at, sorted_at, saves(saved_at, saved_after, precision), post_topics(topics(path))";
 
   async function toPosts(rows: Row[]): Promise<Post[]> {
     const paths = rows.map((r) => r.thumb_path).filter((p): p is string => !!p);
@@ -74,7 +77,44 @@ function supabaseApi(url: string, anonKey: string): Api {
       saves: (r.saves ?? []).map((s) => ({ at: s.saved_at, after: s.saved_after, precision: s.precision }))
         .sort((a, b) => b.at.localeCompare(a.at)),
       topics: (r.post_topics ?? []).map((pt) => pt.topics?.path).filter((p): p is string => !!p),
+      takenAt: r.taken_at ?? null, sortedAt: r.sorted_at ?? null,
     }));
+  }
+
+  const ORDERS: Record<PostSort, [string, boolean][]> = {
+    saved_desc: [["priority", false], ["created_at", false]],
+    saved_asc: [["priority", true], ["created_at", true]],
+    posted_desc: [["taken_at", false]],
+    posted_asc: [["taken_at", true]],
+    sorted_desc: [["sorted_at", false], ["priority", false]],
+  };
+
+  /** A posts query with the filter applied, or null when nothing can match. Date and topic
+   *  filters are joins in the database, so they work at any size. */
+  async function filtered(filter: PostFilter, columns: string, countOnly = false) {
+    let select = columns;
+    if (filter.range) select += ", hit:saves!inner(saved_at)";
+    if (filter.topic) select += ", tp:post_topics!inner(topic_id)";
+    let q = sb.from("posts").select(select, countOnly ? { count: "exact", head: true } : undefined).is("removed_at", null);
+    if (filter.range) {
+      const { from, to } = rangeBounds(filter.range);
+      q = q.neq("hit.precision", "unknown").gte("hit.saved_at", from).lt("hit.saved_at", to);
+    }
+    if (filter.kind === "videos") q = q.in("kind", ["video", "reel"]);
+    else if (filter.kind) q = q.eq("kind", filter.kind);
+    if (filter.status) q = q.eq("status", filter.status);
+    if (filter.topic) {
+      const { data: ids, error } = await sb.from("topics").select("id").or(`path.eq.${quote(filter.topic)},path.like.${quote(filter.topic + "/%")}`);
+      if (error) throw error;
+      if (!ids?.length) return null;
+      q = q.in("tp.topic_id", ids.map((t) => t.id));
+    }
+    if (filter.query) {
+      const s = filter.query.replace(/[%,()]/g, " ").trim();
+      if (s) q = q.or(`summary.ilike.%${s}%,username.ilike.%${s}%,caption.ilike.%${s}%`);
+    }
+    // Wrapped: a query is a "thenable", so returning it bare from an async function would run it.
+    return { q };
   }
 
   return {
@@ -110,32 +150,29 @@ function supabaseApi(url: string, anonKey: string): Api {
     },
 
     async posts(filter = {}) {
-      // Date and topic filters run in the database as joins, so they work at any size.
-      let select = SELECT;
-      if (filter.range) select += ", hit:saves!inner(saved_at)";
-      if (filter.topic) select += ", tp:post_topics!inner(topic_id)";
       const limit = filter.limit ?? 60, offset = filter.offset ?? 0;
-      let q = sb.from("posts").select(select).is("removed_at", null)
-        .order("priority", { ascending: false }).order("created_at", { ascending: false }).order("id").range(offset, offset + limit - 1);
-      if (filter.range) {
-        const { from, to } = rangeBounds(filter.range);
-        q = q.neq("hit.precision", "unknown").gte("hit.saved_at", from).lt("hit.saved_at", to);
-      }
-      if (filter.kind === "videos") q = q.in("kind", ["video", "reel"]);
-      else if (filter.kind) q = q.eq("kind", filter.kind);
-      if (filter.topic) {
-        const { data: ids, error } = await sb.from("topics").select("id").or(`path.eq.${quote(filter.topic)},path.like.${quote(filter.topic + "/%")}`);
-        if (error) throw error;
-        if (!ids?.length) return [];
-        q = q.in("tp.topic_id", ids.map((t) => t.id));
-      }
-      if (filter.query) {
-        const s = filter.query.replace(/[%,()]/g, " ").trim();
-        if (s) q = q.or(`summary.ilike.%${s}%,username.ilike.%${s}%,caption.ilike.%${s}%`);
-      }
-      const { data, error } = await q;
+      const f = await filtered(filter, SELECT);
+      if (!f) return [];
+      const ordered = ORDERS[filter.sort ?? "saved_desc"].reduce(
+        (acc, [col, ascending]) => acc.order(col, { ascending, nullsFirst: false }), f.q);
+      const { data, error } = await ordered.order("id").range(offset, offset + limit - 1);
       if (error) throw error;
       return toPosts(data as unknown as Row[]);
+    },
+
+    async countPosts(filter = {}) {
+      const f = await filtered(filter, "id", true);
+      if (!f) return 0;
+      const { count, error } = await f.q;
+      if (error) throw error;
+      return count ?? 0;
+    },
+
+    async sortingOverview() {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      const { data, error } = await sb.rpc("sorting_overview", { p_tz: tz, p_days: 30 });
+      if (error) throw error;
+      return data as SortingOverview;
     },
 
     async rangeTopicCounts(range, within) {

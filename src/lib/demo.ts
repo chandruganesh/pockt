@@ -1,8 +1,8 @@
 // Demo mode: runs the whole app on sample data when no Supabase project is configured.
 import type { Session } from "@supabase/supabase-js";
-import type { Api } from "./api";
+import type { Api, PostFilter } from "./api";
 import { parseDateRange, postInRange, postUndated } from "./dates";
-import type { ChatTopic, Kind, Post, SaveInfo, Topic } from "./types";
+import type { ChatTopic, Kind, Post, PostSort, SaveInfo, Topic } from "./types";
 
 const SAMPLE: [Kind, string, string, string, string[]][] = [
   ["reel", "techwithnila", "Prompt engineering tips: give the model a role, examples and an output format.", "Technology/AI/Prompt engineering", ["2026-12-14"]],
@@ -83,6 +83,9 @@ const POSTS: Post[] = SAMPLE.map(([kind, username, summary, topic], i) => ({
   saves: savesFor(i),
   status: "sorted",
   thumbUrl: thumb(kind, topic, i),
+  takenAt: new Date(Date.parse(savesFor(i)[0].at) - ((i * 7) % 40) * 86_400_000).toISOString(),
+  // Spread over the last two weeks so the sorting dashboard has something to show.
+  sortedAt: new Date(Date.now() - ((i * 5) % 14) * 86_400_000).toISOString(),
 }));
 
 function allTopics(): Topic[] {
@@ -99,6 +102,26 @@ function allTopics(): Topic[] {
     const parts = path.split("/");
     return { path, name: parts[parts.length - 1], parentPath: parts.length > 1 ? parts.slice(0, -1).join("/") : null, depth: parts.length, count: ids.size };
   });
+}
+
+function demoFilter(filter: PostFilter): Post[] {
+  let list = POSTS;
+  if (filter.topic) list = list.filter((p) => inTopic(p, filter.topic!));
+  if (filter.range) list = list.filter((p) => postInRange(p, filter.range!));
+  if (filter.kind === "videos") list = list.filter((p) => p.kind === "video" || p.kind === "reel");
+  else if (filter.kind) list = list.filter((p) => p.kind === filter.kind);
+  if (filter.status) list = list.filter((p) => p.status === filter.status);
+  if (filter.query) {
+    const s = filter.query.toLowerCase();
+    list = list.filter((p) => p.summary!.toLowerCase().includes(s) || p.username!.includes(s) || p.topics.some((t) => t.toLowerCase().includes(s)));
+  }
+  return list;
+}
+
+function sortDemo(list: Post[], sort: PostSort = "saved_desc"): Post[] {
+  const key = (p: Post) => sort.startsWith("posted") ? p.takenAt ?? "" : sort === "sorted_desc" ? p.sortedAt ?? "" : p.saves[0].at;
+  const asc = sort.endsWith("_asc");
+  return [...list].sort((a, b) => (asc ? 1 : -1) * key(a).localeCompare(key(b)));
 }
 
 const inTopic = (p: Post, topic: string) => p.topics.some((t) => t === topic || t.startsWith(topic + "/"));
@@ -146,17 +169,26 @@ export const demoApi: Api = {
   async signOut() {},
   async topics() { return allTopics(); },
   async posts(filter = {}) {
-    let list = POSTS;
-    if (filter.topic) list = list.filter((p) => inTopic(p, filter.topic!));
-    if (filter.range) list = list.filter((p) => postInRange(p, filter.range!));
-    if (filter.kind === "videos") list = list.filter((p) => p.kind === "video" || p.kind === "reel");
-    else if (filter.kind) list = list.filter((p) => p.kind === filter.kind);
-    if (filter.query) {
-      const s = filter.query.toLowerCase();
-      list = list.filter((p) => p.summary!.toLowerCase().includes(s) || p.username!.includes(s) || p.topics.some((t) => t.toLowerCase().includes(s)));
-    }
     const offset = filter.offset ?? 0;
-    return [...list].sort((a, b) => b.saves[0].at.localeCompare(a.saves[0].at)).slice(offset, offset + (filter.limit ?? 60));
+    return sortDemo(demoFilter(filter), filter.sort).slice(offset, offset + (filter.limit ?? 60));
+  },
+  async countPosts(filter = {}) { return demoFilter(filter).length; },
+  async sortingOverview() {
+    const day = (iso: string) => iso.slice(0, 10);
+    const days = [...Array(30)].map((_, i) => daysAgo(29 - i));
+    const byKind = new Map<Kind, { sorted: number; waiting: number }>();
+    const byMonth = new Map<string, { sorted: number; waiting: number }>();
+    for (const p of POSTS) {
+      const k = byKind.get(p.kind) ?? { sorted: 0, waiting: 0 }; k.sorted++; byKind.set(p.kind, k);
+      const known = p.saves.find((s) => s.precision !== "unknown");
+      if (known) { const m = known.at.slice(0, 7); const e = byMonth.get(m) ?? { sorted: 0, waiting: 0 }; e.sorted++; byMonth.set(m, e); }
+    }
+    return {
+      total: POSTS.length, sorted: POSTS.length, pending: 0, failed: 0, untracked: 0,
+      by_day: days.map((d) => ({ day: d, n: POSTS.filter((p) => p.sortedAt && day(p.sortedAt) === d).length })),
+      by_type: [...byKind.entries()].map(([kind, v]) => ({ kind, ...v })).sort((a, b) => b.sorted - a.sorted),
+      by_month: [...byMonth.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-12).map(([month, v]) => ({ month, ...v })),
+    };
   },
   async lastSync() { return "2026-12-16"; },
   async rangeTopicCounts(range, within) {

@@ -10,6 +10,22 @@ export type Post = {
   status: "pending" | "sorted" | "failed";
   saves: SaveInfo[]; // newest first
   topics: string[]; // paths like "Well-being/Physical/Health/Yoga"
+  takenAt?: string | null; // when the creator posted it
+  sortedAt?: string | null; // when Pockt sorted it into topics
+};
+
+/** Order for post lists. */
+export type PostSort = "saved_desc" | "saved_asc" | "posted_desc" | "posted_asc" | "sorted_desc";
+
+/** The sorting dashboard's numbers (see supabase/migrations/0006). */
+export type SortingOverview = {
+  total: number; sorted: number; pending: number; failed: number;
+  /** Sorted before Pockt started recording when. */
+  untracked: number;
+  by_day: { day: string; n: number }[];
+  by_type: { kind: Kind; sorted: number; waiting: number }[];
+  /** By the month posts were saved (known or estimated dates only). */
+  by_month: { month: string; sorted: number; waiting: number }[];
 };
 
 /** When a post was saved, and how sure we are (see supabase/migrations/0001_init.sql). */
