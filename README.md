@@ -98,6 +98,19 @@ The service role key is under **Project Settings → API Keys** (the legacy `ser
 
 ---
 
+## Using it like a mobile app
+
+SaveStash is an installable web app (PWA). It doesn't need an app store.
+
+- **iPhone:** open the site in Safari → **Share** → **Add to Home Screen**.
+- **Android:** open it in Chrome → **⋮** → **Install app** / **Add to Home screen**. The app's **Install app** button does this in one tap where the browser allows it.
+
+From the home-screen icon it opens full screen, with no browser bars, and starts fast. Its own files are cached, and your last topic list shows even offline. Browsing, search, Ask and opening posts in Instagram all happen in the app.
+
+**Syncing is the one step that happens in the browser**, because the shortcut has to run on instagram.com. In the app, **Sync now** shows how long ago you last synced (and reminds you after a week). It opens instagram.com in Safari or Chrome. When you come back to the app, the new posts are already there.
+
+On iPhone, the home-screen app and Safari keep separate sign-ins, so sign in to SaveStash in both once.
+
 ## How syncing works
 
 1. The app gives you a **sync shortcut** (a bookmarklet). You add it to your phone's browser once; the Sync screen shows step-by-step instructions for iPhone, Android and computer.
@@ -127,6 +140,7 @@ The service role key is under **Project Settings → API Keys** (the legacy `ser
 ```
 bookmarklet/sync.js          Sync shortcut that runs on instagram.com
 scripts/build-bookmarklet.mjs  Minifies it into the app
+public/sw.js                 Offline support for the home-screen app
 src/                         Web app (React + Vite)
   pages/                     Home, Topic, Chat, Sync, Settings, SignIn
   lib/api.ts                 Supabase data access (demo.ts = sample data)

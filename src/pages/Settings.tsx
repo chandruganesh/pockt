@@ -1,5 +1,7 @@
 import type { Session } from "@supabase/supabase-js";
+import { InstallCard } from "../components/AppBits";
 import { api } from "../lib/api";
+import { isStandalone } from "../lib/pwa";
 
 export function Settings({ session }: { session: Session | null }) {
   return (
@@ -12,11 +14,9 @@ export function Settings({ session }: { session: Session | null }) {
         {!api.demo && <button type="button" className="btn" onClick={() => api.signOut()}>Sign out</button>}
       </section>
 
-      <section className="card" aria-labelledby="add-h">
-        <h2 id="add-h">Add to your home screen</h2>
-        <p><b>iPhone:</b> in Safari tap <b>Share → Add to Home Screen</b>.</p>
-        <p><b>Android:</b> in Chrome tap <b>⋮ → Add to Home screen</b> (or Install app).</p>
-      </section>
+      {isStandalone()
+        ? <section className="card"><h2>Home-screen app</h2><p className="ok">You're using SaveStash as an app.</p></section>
+        : <InstallCard dismissable={false} />}
 
       <section className="card" aria-labelledby="know-h">
         <h2 id="know-h">Good to know</h2>

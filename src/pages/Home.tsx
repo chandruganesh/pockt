@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { InstallCard, SyncStatus } from "../components/AppBits";
 import { Icon } from "../components/Icon";
 import { PostList } from "../components/PostCard";
 import { api } from "../lib/api";
+import { onReturnToApp, readCache, writeCache } from "../lib/pwa";
 import { useSorting } from "../lib/sorting";
 import { topicHref } from "../lib/router";
 import type { Kind, Post, Topic } from "../lib/types";
@@ -9,18 +11,25 @@ import type { Kind, Post, Topic } from "../lib/types";
 type Stats = Awaited<ReturnType<typeof api.stats>>;
 
 export function Home() {
-  const [topics, setTopics] = useState<Topic[] | null>(null);
+  // Last known topics and counts show instantly (and offline) while fresh data loads.
+  const [topics, setTopics] = useState<Topic[] | null>(() => readCache<Topic[]>("topics"));
   const [recent, setRecent] = useState<Post[]>([]);
-  const [stats, setStats] = useState<Stats | null>(null);
+  const [stats, setStats] = useState<Stats | null>(() => readCache<Stats>("stats"));
+  const [tick, setTick] = useState(0);
+  const [offline, setOffline] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Post[] | null>(null);
   const sorting = useSorting();
 
   useEffect(() => {
     Promise.all([api.topics(), api.posts({ limit: 6 }), api.stats()]).then(([t, r, s]) => {
-      setTopics(t); setRecent(r); setStats(s);
-    }).catch(() => setTopics([]));
-  }, [sorting.sorted]);
+      setTopics(t); setRecent(r); setStats(s); setOffline(false);
+      writeCache("topics", t); writeCache("stats", s);
+    }).catch(() => { setOffline(true); setTopics((t) => t ?? []); });
+  }, [sorting.sorted, tick]);
+
+  // Coming back from a sync in the browser: refresh so the new posts appear.
+  useEffect(() => onReturnToApp(() => setTick((n) => n + 1)), []);
 
   useEffect(() => {
     const q = query.trim();
@@ -43,6 +52,10 @@ export function Home() {
         <h1>Your stash</h1>
         {stats && <p className="muted">{stats.total} saved posts · {roots.length} topics</p>}
       </header>
+
+      {offline && <p className="notice" role="status">You're offline. Showing your last saved topics; posts load when you're back online.</p>}
+      {stats && stats.total > 0 && <SyncStatus lastSync={stats.lastSync} />}
+      <InstallCard />
 
       <form role="search" className="search" onSubmit={(e) => e.preventDefault()}>
         <Icon name="search" size={20} />

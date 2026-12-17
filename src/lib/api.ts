@@ -14,7 +14,7 @@ export interface Api {
   topics(): Promise<Topic[]>;
   posts(filter?: PostFilter): Promise<Post[]>;
   postsByCodes(codes: string[]): Promise<Post[]>;
-  stats(): Promise<Stats & { byKind: Record<Kind, number> }>;
+  stats(): Promise<Stats & { byKind: Record<Kind, number>; lastSync: string | null }>;
   importPayload(p: SyncPayload, onProgress: (done: number, total: number) => void): Promise<ImportResult>;
   sortStep(): Promise<{ sorted: number; remaining: number; rateLimited: boolean }>;
   chat(history: ChatMessage[]): Promise<{ reply: string; topics: string[]; posts: Post[] }>;
@@ -111,12 +111,15 @@ function supabaseApi(url: string, anonKey: string): Api {
     },
 
     async stats() {
-      const { data, error } = await sb.from("posts").select("kind, status").is("removed_at", null);
+      const [{ data, error }, { data: last }] = await Promise.all([
+        sb.from("posts").select("kind, status").is("removed_at", null),
+        sb.from("saves").select("saved_on").eq("source", "sync").order("saved_on", { ascending: false }).limit(1),
+      ]);
       if (error) throw error;
       const byKind: Record<Kind, number> = { image: 0, carousel: 0, video: 0, reel: 0, post: 0 };
       const s = { total: 0, pending: 0, sorted: 0, failed: 0 };
       for (const r of data ?? []) { s.total++; s[r.status as "pending"]++; byKind[r.kind as Kind]++; }
-      return { ...s, byKind };
+      return { ...s, byKind, lastSync: last?.[0]?.saved_on ?? null };
     },
 
     async importPayload(p, onProgress) {

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BOOKMARKLET_SOURCE } from "../generated/bookmarklet";
+import { SyncStatus } from "../components/AppBits";
 import { Icon } from "../components/Icon";
 import { api } from "../lib/api";
 import { ImportError, parseImportText, readImportFile } from "../lib/importer";
+import { instagramInBrowserUrl, isStandalone, onReturnToApp } from "../lib/pwa";
 import { startSorting, useSorting } from "../lib/sorting";
 import type { ImportResult, SyncPayload } from "../lib/types";
 
@@ -30,6 +32,15 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
   const sorting = useSorting();
   const fileRef = useRef<HTMLInputElement>(null);
   const exportRef = useRef<HTMLInputElement>(null);
+  const standalone = isStandalone();
+  const [lastSync, setLastSync] = useState<string | null | undefined>(undefined);
+
+  // The sync itself happens in the browser; when you come back to the app, show the result.
+  useEffect(() => {
+    const load = () => api.stats().then((s) => setLastSync(s.lastSync)).catch(() => setLastSync(null));
+    load();
+    return onReturnToApp(load);
+  }, [phase.kind]);
 
   const bookmarklet = useMemo(
     () => "javascript:" + encodeURIComponent(BOOKMARKLET_SOURCE.replace("__APP_URL__", window.location.origin)).replace(/'/g, "%27"),
@@ -127,7 +138,14 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
               {sorting.running && (
                 <p>{sorting.waiting ? "Pausing for the free AI limit, then continuing…" : sorting.remaining > 0 ? `Sorting into topics… ${sorting.remaining} left.` : "Sorting into topics…"} You can leave this page.</p>
               )}
-              <a className="btn btn-primary" href="#/">See your stash</a>
+              {standalone ? (
+                <a className="btn btn-primary" href="#/">See your stash</a>
+              ) : (
+                <>
+                  <p className="back-to-app"><b>All set. Go back to the SaveStash app on your home screen.</b> Your new posts are already there. You can close this tab.</p>
+                  <a className="btn" href="#/">Or view them here</a>
+                </>
+              )}
             </>
           )}
           {phase.kind === "error" && (
@@ -140,8 +158,77 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
         </section>
       )}
 
+      {/* ---------- Sync now (from the home-screen app) ---------- */}
+      {standalone && lastSync !== null && (
+        <section className="card sync-now" aria-labelledby="sn">
+          <h2 id="sn">Sync now</h2>
+          {lastSync !== undefined && <SyncStatus lastSync={lastSync} showButton={false} />}
+          <ol className="howto">
+            <li>
+              Open Instagram in your browser:
+              <a className="btn btn-primary" href={instagramInBrowserUrl(device)} target="_blank" rel="noopener noreferrer">
+                <Icon name="external" />Open instagram.com in {device === "iphone" ? "Safari" : device === "android" ? "Chrome" : "your browser"}
+              </a>
+              <span className="muted small">
+                If the Instagram app opens instead, open {device === "iphone" ? "Safari" : "Chrome"} yourself and type <b>instagram.com</b>.{" "}
+                <button type="button" className="link-btn inline" onClick={() => copy("instagram.com", "ig2")}>{copied === "ig2" ? "Copied" : "Copy it"}</button>
+              </span>
+            </li>
+            <li>{device === "android" ? <>Tap the address bar, type <b>SaveStash sync</b>, and tap the bookmark.</> : <>Open your bookmarks and tap <b>SaveStash sync</b>.</>}</li>
+            <li>Tap <b>Get new saves</b>, then <b>Send to SaveStash</b>.</li>
+            <li>Come back to this app. New posts show up here on their own.</li>
+          </ol>
+        </section>
+      )}
+
       {/* ---------- Step 1: shortcut ---------- */}
-      <section className="card" aria-labelledby="s1">
+      {standalone && lastSync !== null ? (
+        <details className="card">
+          <summary><h2>First time? Set up the sync shortcut</h2></summary>
+                <div className="segmented" role="tablist" aria-label="Your device">
+          {([["iphone", "iPhone / iPad"], ["android", "Android"], ["computer", "Computer"]] as [Device, string][]).map(([d, label]) => (
+            <button key={d} type="button" role="tab" id={`tab-${d}`} aria-selected={device === d} aria-controls="device-panel"
+              className={device === d ? "on" : ""} onClick={() => setDevice(d)}>{label}</button>
+          ))}
+        </div>
+        <div id="device-panel" role="tabpanel" aria-labelledby={`tab-${device}`}>
+          {device === "computer" ? (
+            <ol className="howto">
+              <li>Show your bookmarks bar (Ctrl/⌘ + Shift + B).</li>
+              <li>Drag this button onto the bookmarks bar:
+                <div className="drag-wrap">
+                  {/* React blocks javascript: links, so the href is set directly on the element. */}
+                  <a className="btn btn-primary bookmarklet" ref={(el) => { el?.setAttribute("href", bookmarklet); }} onClick={(e) => { e.preventDefault(); alert("Drag this button to your bookmarks bar instead of clicking it."); }}>SaveStash sync</a>
+                </div>
+              </li>
+            </ol>
+          ) : (
+            <ol className="howto">
+              <li>
+                Copy the shortcut:
+                <button type="button" className="btn btn-primary" onClick={() => copy(bookmarklet, "shortcut")}>
+                  <Icon name={copied === "shortcut" ? "check" : "copy"} />{copied === "shortcut" ? "Copied" : "Copy shortcut"}
+                </button>
+              </li>
+              {device === "iphone" ? (
+                <>
+                  <li>In Safari, tap <b>Share</b> → <b>Add Bookmark</b>. Name it <b>SaveStash sync</b> and tap Save.</li>
+                  <li>Tap the <b>Bookmarks</b> button → <b>Edit</b> → tap <b>SaveStash sync</b>.</li>
+                  <li>Clear the address field, paste the shortcut, and tap Done.</li>
+                </>
+              ) : (
+                <>
+                  <li>In Chrome, tap <b>⋮</b> → the <b>☆ star</b> to bookmark this page.</li>
+                  <li>Tap <b>Edit</b> on the message that appears (or open ⋮ → Bookmarks and edit it).</li>
+                  <li>Name it <b>SaveStash sync</b>, replace the URL with the shortcut you copied, and save.</li>
+                </>
+              )}
+            </ol>
+          )}
+        </div>
+        </details>
+      ) : (
+        <section className="card" aria-labelledby="s1">
         <h2 id="s1"><span className="step-num">1</span>Add the sync shortcut <span className="muted small">(one time)</span></h2>
         <div className="segmented" role="tablist" aria-label="Your device">
           {([["iphone", "iPhone / iPad"], ["android", "Android"], ["computer", "Computer"]] as [Device, string][]).map(([d, label]) => (
@@ -184,9 +271,11 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
             </ol>
           )}
         </div>
-      </section>
+        </section>
+      )}
 
       {/* ---------- Step 2: run it ---------- */}
+      {!(standalone && lastSync !== null) && (
       <section className="card" aria-labelledby="s2">
         <h2 id="s2"><span className="step-num">2</span>Run it on Instagram</h2>
         <ol className="howto">
@@ -203,6 +292,7 @@ export function Sync({ autoReceive }: { autoReceive: boolean }) {
         </ol>
         <p className="muted small">Your Instagram password never leaves Instagram. The shortcut reads your Saved list slowly, like you scrolling it yourself.</p>
       </section>
+      )}
 
       {/* ---------- Manual import ---------- */}
       <section className="card" aria-labelledby="s3">

@@ -223,7 +223,7 @@ details.card summary { cursor: pointer; list-style: none; min-height: 32px; disp
 details.card summary::-webkit-details-marker { display: none; }
 details.card summary h2::after { content: "+"; margin-left: auto; font-size: 1.4rem; color: var(--muted); }
 details.card[open] summary h2::after { content: "–"; }
-details.card summary h2 { flex: 1; }
+details.card summary h2 { flex: 1; flex-wrap: nowrap; }
 .plain-list { margin: 0; padding-left: 1.1em; display: flex; flex-direction: column; gap: 10px; }
 
 /* ---------- sign in ---------- */
@@ -235,3 +235,21 @@ details.card summary h2 { flex: 1; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+/* ---------- home-screen app ---------- */
+.install-card { border-color: var(--accent); }
+.app-icon { border-radius: 9px; }
+.share-glyph { display: inline-flex; vertical-align: middle; padding: 2px; border: 1px solid var(--line); border-radius: 6px; }
+.sync-status {
+  min-height: 56px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 10px 10px 16px; font-weight: 600;
+}
+.sync-status > span { display: inline-flex; align-items: center; gap: 8px; }
+.sync-status.stale { border-color: var(--accent); background: var(--accent-soft); }
+.btn-small { min-height: 44px; padding: 0 14px; font-size: 0.95rem; }
+.sync-now { border-color: var(--accent); border-width: 2px; }
+.sync-now .howto .muted { display: block; margin-top: 8px; }
+.link-btn.inline { min-height: 0; padding: 0; font-size: inherit; }
+.back-to-app { background: var(--accent-soft); border-radius: 12px; padding: 12px 14px; }
+@media (display-mode: standalone) { .demo-banner { padding-top: calc(env(safe-area-inset-top) + 8px); } }

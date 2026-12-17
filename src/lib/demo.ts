@@ -79,6 +79,7 @@ function allTopics(): Topic[] {
 }
 
 const inTopic = (p: Post, topic: string) => p.topics.some((t) => t === topic || t.startsWith(topic + "/"));
+const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const DEMO_SESSION = { user: { email: "demo@example.com" } } as unknown as Session;
@@ -134,7 +135,7 @@ export const demoApi: Api = {
   async stats() {
     const byKind: Record<Kind, number> = { image: 0, carousel: 0, video: 0, reel: 0, post: 0 };
     POSTS.forEach((p) => byKind[p.kind]++);
-    return { total: POSTS.length, pending: 0, sorted: POSTS.length, failed: 0, byKind };
+    return { total: POSTS.length, pending: 0, sorted: POSTS.length, failed: 0, byKind, lastSync: daysAgo(3) };
   },
   async importPayload(p, onProgress) {
     const total = p.items.length || 1;
