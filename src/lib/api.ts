@@ -1,12 +1,12 @@
 import { appBaseUrl } from "./pwa";
 import { createClient, type Session } from "@supabase/supabase-js";
-import type { AiPlan, AiSpend, ChatMessage, ChatTopic, DateRange, ImportResult, Kind, Post, PostSort, SaveInfo, SortingOverview, Stats, SyncPayload, Topic } from "./types";
+import type { AiPlan, AiSpend, ChatMessage, SearchSpec, ChatTopic, DateRange, ImportResult, Kind, Post, PostSort, SaveInfo, SortingOverview, Stats, SyncPayload, Topic } from "./types";
 import { ymd } from "./dates";
 import { demoApi } from "./demo";
 
 /** range: only posts saved in these dates (posts with an unknown save date are left out). */
-export type PostFilter = { topic?: string; kind?: Kind | "videos"; query?: string; range?: DateRange | null; limit?: number; offset?: number; sort?: PostSort; status?: "sorted" };
-export type ChatReply = { reply: string; topics: ChatTopic[]; posts: Post[]; range: DateRange | null; undated: number };
+export type PostFilter = { topic?: string; kind?: Kind | "videos"; query?: string; search?: SearchSpec | null; range?: DateRange | null; limit?: number; offset?: number; sort?: PostSort; status?: "sorted" };
+export type ChatReply = { reply: string; topics: ChatTopic[]; posts: Post[]; range: DateRange | null; undated: number; total: number; search: SearchSpec | null };
 
 export type SortStepResult = { sorted: number; remaining: number; rateLimited: boolean; queued?: number; plan?: AiPlan };
 
@@ -98,7 +98,13 @@ function supabaseApi(url: string, anonKey: string): Api {
     let select = columns;
     if (filter.range) select += ", hit:saves!inner(saved_at)";
     if (filter.topic) select += ", tp:post_topics!inner(topic_id)";
-    let q = sb.from("posts").select(select, countOnly ? { count: "exact", head: true } : undefined).is("removed_at", null);
+    const opts = countOnly ? { count: "exact" as const, head: true } : undefined;
+    // A search goes through the database function, which returns post rows that filter like the table.
+    let q = filter.search?.groups.length
+      // (PostgREST can only filter and sort a function's rows by columns it also returns.
+      //  The words go as JSON text: a count request sends them in the address, which can't carry a list.)
+      ? sb.rpc("search_posts", { p_groups: JSON.stringify(filter.search.groups) }, opts).select(withColumns(select, ["kind", "status", "priority", "created_at", "taken_at", "sorted_at"]))
+      : sb.from("posts").select(select, opts).is("removed_at", null);
     if (filter.range) {
       const { from, to } = rangeBounds(filter.range);
       q = q.neq("hit.precision", "unknown").gte("hit.saved_at", from).lt("hit.saved_at", to);
@@ -255,13 +261,25 @@ function supabaseApi(url: string, anonKey: string): Api {
     sortStep() { return call("classify", {}); },
 
     async chat(history) {
-      const r = await call<{ reply: string; topics: ChatTopic[]; posts: string[]; range: DateRange | null; undated: number }>("chat", {
+      // The latest search, so "only reels" or "from 2024" can refine it.
+      const last = [...history].reverse().find((m) => m.role === "assistant" && m.search)?.search ?? null;
+      const r = await call<{ reply: string; topics: ChatTopic[]; posts: string[]; range: DateRange | null; undated: number; total?: number; search?: SearchSpec | null }>("chat", {
         messages: history.map((m) => ({ role: m.role, content: m.content })),
         today: ymd(new Date()),
+        last,
       });
-      return { reply: r.reply, topics: r.topics ?? [], posts: await this.postsByCodes(r.posts ?? []), range: r.range ?? null, undated: r.undated ?? 0 };
+      return {
+        reply: r.reply, topics: r.topics ?? [], posts: await this.postsByCodes(r.posts ?? []), range: r.range ?? null,
+        undated: r.undated ?? 0, total: r.total ?? 0, search: r.search ?? null,
+      };
     },
   };
+}
+
+/** Adds columns to a select list unless already there. */
+function withColumns(select: string, cols: string[]) {
+  const have = new Set(select.split(",").map((c) => c.trim()));
+  return [select, ...cols.filter((c) => !have.has(c))].join(", ");
 }
 
 function quote(v: string) {

@@ -111,6 +111,10 @@ function demoFilter(filter: PostFilter): Post[] {
   if (filter.kind === "videos") list = list.filter((p) => p.kind === "video" || p.kind === "reel");
   else if (filter.kind) list = list.filter((p) => p.kind === filter.kind);
   if (filter.status) list = list.filter((p) => p.status === filter.status);
+  if (filter.search?.groups.length) {
+    const doc = (p: Post) => `${p.username} ${p.summary} ${p.topics.join(" ")}`.toLowerCase();
+    list = list.filter((p) => filter.search!.groups.every((g) => g.some((w) => doc(p).includes(w.toLowerCase()))));
+  }
   if (filter.query) {
     const s = filter.query.toLowerCase();
     list = list.filter((p) => p.summary!.toLowerCase().includes(s) || p.username!.includes(s) || p.topics.some((t) => t.toLowerCase().includes(s)));
@@ -238,10 +242,20 @@ export const demoApi: Api = {
         range, undated,
         topics: groupByTopic(matches, topicHit.length === 1 ? topicHit[0] : null),
         posts: matches.length <= 12 ? matches : [],
+        total: matches.length, search: null,
       };
     }
+    // A word search across every sample post, like the live one.
+    const words = last.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !["show", "find", "posts", "saved", "videos", "pull", "about"].includes(w));
+    if (words.length) {
+      const search = { groups: [words], label: words.join(" "), kind: "" as const, range: null };
+      const hits = sortDemo(demoFilter({ search }));
+      if (hits.length) {
+        return { reply: `Found ${hits.length} posts of ${search.label}.`, topics: [], posts: hits.slice(0, 24), range: null, undated: 0, total: hits.length, search };
+      }
+    }
     const r = demoChat(last);
-    return { reply: r.reply, topics: r.topics.map((path) => ({ path })), posts: r.codes.map((c) => POSTS.find((p) => p.code === c)!).slice(0, 12), range: null, undated: 0 };
+    return { reply: r.reply, topics: r.topics.map((path) => ({ path })), posts: r.codes.map((c) => POSTS.find((p) => p.code === c)!).slice(0, 12), range: null, undated: 0, total: 0, search: null };
   },
 };
 

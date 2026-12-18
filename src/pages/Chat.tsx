@@ -3,13 +3,14 @@ import { Icon } from "../components/Icon";
 import { PostCard } from "../components/PostCard";
 import { api } from "../lib/api";
 import { describeRange } from "../lib/dates";
+import { searchHref } from "./Browse";
 import { topicName, type ChatMessage, type DateRange, type Topic } from "../lib/types";
 
 const STARTERS = [
-  "Is there anything about learning?",
-  "List all my saves between 1st October 2026 and November 2026",
-  "What did I save about health last month?",
-  "Show me workout reels",
+  "Show all my cricket videos",
+  "Find every recipe I saved",
+  "What did I save last month?",
+  "Show my topics",
 ];
 const STORE = "pockt:chat";
 
@@ -37,7 +38,7 @@ export function Chat() {
     setBusy(true);
     try {
       const r = await api.chat(next);
-      setMessages([...next, { role: "assistant", content: r.reply, topics: r.topics, posts: r.posts, range: r.range, undated: r.undated }]);
+      setMessages([...next, { role: "assistant", content: r.reply, topics: r.topics, posts: r.posts, range: r.range, undated: r.undated, search: r.search, total: r.total }]);
     } catch (e) {
       setMessages([...next, { role: "assistant", content: `Sorry, I couldn't answer that. ${e instanceof Error ? e.message : ""}` }]);
     } finally {
@@ -81,7 +82,7 @@ export function Chat() {
       <header className="page-head">
         <span className="orb big" aria-hidden="true" />
         <h1>Ask your <span className="grad">Pockt</span></h1>
-        <p className="muted">Ask in your own words. Tap a topic to narrow down, then a post to open it in Instagram.</p>
+        <p className="muted">Ask in your own words. It searches all your saves, including ones not sorted yet. Then say "only reels" or "from 2024" to narrow down.</p>
       </header>
 
       <div className="chat-log" role="log" aria-live="polite" aria-label="Conversation">
@@ -116,6 +117,12 @@ export function Chat() {
               </div>
             )}
             {m.posts && m.posts.length > 0 && <div className="post-list">{m.posts.map((p) => <PostCard key={p.id} post={p} />)}</div>}
+            {m.search && !!m.total && (
+              <a className="btn btn-primary see-all" href={searchHref(m.search)}>
+                {m.total > (m.posts?.length ?? 0) ? `See all ${m.total.toLocaleString()}` : "Open as a grid"}
+                <Icon name="grid" size={16} />
+              </a>
+            )}
           </div>
         ))}
         {busy && <div className="msg msg-assistant"><span className="orb thinking" aria-hidden="true" /><p className="bubble typing" role="status">Looking through your saves…</p></div>}
@@ -124,7 +131,7 @@ export function Chat() {
 
       <form className="composer" onSubmit={(e) => { e.preventDefault(); ask(text); }}>
         <label htmlFor="ask" className="sr-only">Ask about your saved posts</label>
-        <input id="ask" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. yoga saves from October?" autoComplete="off" enterKeyHint="send" />
+        <input id="ask" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. all my Dhoni videos" autoComplete="off" enterKeyHint="send" />
         <button type="submit" className="btn btn-primary btn-icon" disabled={!text.trim() || busy} aria-label="Send">
           <Icon name="send" size={20} />
         </button>

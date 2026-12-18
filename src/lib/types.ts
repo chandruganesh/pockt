@@ -15,6 +15,13 @@ export type Post = {
 };
 
 /** Order for post lists. */
+/** A whole-library search: every group must match one of its words. Made by Ask, opened by "See all". */
+export type SearchSpec = {
+  groups: string[][]; label: string;
+  kind: "" | "videos" | "reel" | "video" | "image" | "carousel";
+  range: DateRange | null;
+};
+
 export type PostSort = "saved_desc" | "saved_asc" | "posted_desc" | "posted_asc" | "sorted_desc";
 
 /** The sorting dashboard's numbers (see supabase/migrations/0006). */
@@ -95,6 +102,9 @@ export type ChatMessage = {
   posts?: Post[];
   range?: DateRange | null;
   undated?: number; // posts whose save date isn't known, left out of a date search
+  /** For a search answer: every match counts here, and "See all" opens them. */
+  search?: SearchSpec | null;
+  total?: number;
 };
 
 export type ImportResult = { added: number; upgraded: number; resaved: number; removed: number };

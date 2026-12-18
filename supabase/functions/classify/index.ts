@@ -9,8 +9,9 @@ import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { adminClient, corsHeaders, isServiceCall, json, sleep, userIdFrom } from "../_shared/common.ts";
 import {
   batchUsage, buildRequest, createBatch, deleteBatch, GEMINI_DELAY_MS, GeminiError, generateJson, getBatch,
-  PAID_DELAY_MS, type Part, PLAN_OVERRIDE, RateLimited, SEED_TOPICS, answerFrom,
+  PAID_DELAY_MS, type Part, PLAN_OVERRIDE, RateLimited, answerFrom,
 } from "../_shared/gemini.ts";
+import { TAXONOMY } from "../_shared/taxonomy.ts";
 import { logUsage, noteProblem, type Plan, readPlan, savePlan } from "../_shared/plan.ts";
 
 type Db = ReturnType<typeof adminClient>;
@@ -18,7 +19,7 @@ type Db = ReturnType<typeof adminClient>;
 const GROUP = Number(Deno.env.get("CLASSIFY_GROUP") ?? "10");        // posts per direct AI request
 const REQUESTS = Number(Deno.env.get("CLASSIFY_REQUESTS") ?? "4");   // direct AI requests per call (free key)
 const PAID_REQUESTS = 16;                                             // ...and on a paid key
-const BATCH_GROUP = 20;            // posts per request inside a batch (fewer repeats of the topic list)
+const BATCH_GROUP = 25;            // posts per request inside a batch (fewer repeats of the topic list)
 const BATCH_MIN = 100;             // a backlog this big goes to batches on a paid key
 const BATCH_MAX_POSTS = 800;
 const BATCH_MAX_BYTES = 14_000_000; // Google takes up to 20 MB of inline requests
@@ -28,14 +29,18 @@ const BATCH_GIVE_UP_MS = 72 * 3600_000;
 const MAX_DEPTH = 5;
 const TIME_BUDGET_MS = 110_000; // stop starting new work before the function's time limit
 const SYSTEM = "You organise a person's saved social media posts into a tidy, consistent topic tree.";
-const COLUMNS = "id,user_id,code,kind,username,caption,thumb_path,attempts,has_media,media";
+const COLUMNS = "id,user_id,code,kind,username,caption,thumb_path,attempts,has_media,media,status,sort_version";
+/** Posts sorted with an older version of the rules are sorted again (wider topic tree, people, keywords). */
+const SORT_VERSION = 2;
+/** Waiting posts, and sorted ones due for a re-sort. */
+const QUEUE = `and(status.eq.pending,attempts.lt.3),and(status.eq.sorted,sort_version.lt.${SORT_VERSION})`;
 
 type Post = {
   id: string; user_id: string; code: string; kind: string; username: string | null;
   caption: string | null; thumb_path: string | null; attempts: number; has_media: boolean;
-  media: { img?: string[]; th?: string | null };
+  media: { img?: string[]; th?: string | null }; status: string; sort_version: number;
 };
-type Answer = { posts: { code: string; summary: string; topics: string[] }[] };
+type Answer = { posts: { code: string; summary: string; topics: string[]; people?: string[]; keywords?: string[] }[] };
 type BatchRow = {
   name: string; user_id: string; model: string; groups: string[][]; state: "running" | "ready";
   results: ({ answer: Answer } | { error: string })[] | null; applied: number; created_at: string;
@@ -50,10 +55,12 @@ const SCHEMA = {
         type: "OBJECT",
         properties: {
           code: { type: "STRING", description: "The post's code, exactly as given." },
-          summary: { type: "STRING", description: "One short sentence: what this post is about and why someone saved it." },
-          topics: { type: "ARRAY", description: "1–2 topic paths from broad to specific, levels separated by ' / '.", items: { type: "STRING" } },
+          summary: { type: "STRING", description: "One short sentence (under 15 words): what this post is about." },
+          topics: { type: "ARRAY", description: "1–3 topic paths from broad to specific, levels separated by ' / '.", items: { type: "STRING" } },
+          people: { type: "ARRAY", description: "Named people shown or discussed (celebrities, athletes, creators), full common names. Empty if none.", items: { type: "STRING" } },
+          keywords: { type: "ARRAY", description: "3–6 short search words: subject, nicknames, teams, style, e.g. MSD, Thala, CSK.", items: { type: "STRING" } },
         },
-        required: ["code", "summary", "topics"],
+        required: ["code", "summary", "topics", "people", "keywords"],
       },
     },
   },
@@ -113,8 +120,8 @@ Deno.serve(async (req) => {
   const skip = paid ? new Set(bigBacklog) : new Set<string>();
   if (!(uid && skip.has(uid))) {
     let q = db.from("posts").select(COLUMNS)
-      .eq("status", "pending").lt("attempts", 3).is("batch_name", null)
-      .order("priority", { ascending: false }).order("created_at", { ascending: true })
+      .or(QUEUE).is("batch_name", null)
+      .order("status", { ascending: true }).order("priority", { ascending: false }).order("created_at", { ascending: true })
       .limit(GROUP * (paid ? PAID_REQUESTS : REQUESTS));
     if (uid) q = q.eq("user_id", uid);
     else if (skip.size) q = q.not("user_id", "in", `(${[...skip].join(",")})`);
@@ -158,7 +165,7 @@ Deno.serve(async (req) => {
     }
   }
 
-  let remainingQ = db.from("posts").select("id", { count: "exact", head: true }).eq("status", "pending").lt("attempts", 3);
+  let remainingQ = db.from("posts").select("id", { count: "exact", head: true }).or(QUEUE);
   if (uid) remainingQ = remainingQ.eq("user_id", uid);
   let queuedQ = db.from("posts").select("id", { count: "exact", head: true }).not("batch_name", "is", null);
   if (uid) queuedQ = queuedQ.eq("user_id", uid);
@@ -200,8 +207,8 @@ async function checkPlan(db: Db, current: Plan): Promise<Plan> {
 
 async function sendBatch(db: Db, userId: string, cache: TopicCache) {
   const { data, error } = await db.from("posts").select(COLUMNS)
-    .eq("user_id", userId).eq("status", "pending").lt("attempts", 3).is("batch_name", null)
-    .order("priority", { ascending: false }).order("created_at", { ascending: true })
+    .eq("user_id", userId).or(QUEUE).is("batch_name", null)
+    .order("status", { ascending: true }).order("priority", { ascending: false }).order("created_at", { ascending: true })
     .limit(BATCH_MAX_POSTS);
   if (error) throw new Error(error.message);
   const posts = (data ?? []) as Post[];
@@ -320,9 +327,13 @@ async function applyAnswer(db: Db, group: Post[], answer: Answer, cache: TopicCa
     for (const path of paths) topicIds.push(await ensureTopic(db, post.user_id, path, cache));
     await db.from("post_topics").delete().eq("post_id", post.id);
     await db.from("post_topics").insert([...new Set(topicIds)].map((topic_id) => ({ post_id: post.id, topic_id, user_id: post.user_id })));
+    const people = cleanList(a.people, 6, 60);
+    const keywords = cleanList(a.keywords, 8, 40);
     await db.from("posts").update({
-      status: "sorted", sorted_at: new Date().toISOString(), batch_name: null,
-      summary: Array.from((a.summary ?? "").replace(/\u0000/g, "")).slice(0, 300).join(""), media: {}, attempts: post.attempts + 1,
+      status: "sorted", sorted_at: new Date().toISOString(), batch_name: null, sort_version: SORT_VERSION,
+      summary: clip(a.summary ?? "", 300), media: {}, attempts: post.attempts + 1, people, keywords,
+      // What search reads besides caption, creator and summary.
+      tags_text: clip([...people, ...keywords, ...paths.map((p) => p.join(" "))].join(" "), 1000),
     }).eq("id", post.id);
     sorted++;
   });
@@ -337,14 +348,31 @@ async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>)
   }));
 }
 
+function clip(s: string, max: number) {
+  return Array.from(String(s).replace(/\u0000/g, "")).slice(0, max).join("");
+}
+function cleanList(raw: unknown, max: number, len: number): string[] {
+  const out = new Set<string>();
+  for (const v of Array.isArray(raw) ? raw : []) {
+    const t = clip(String(v).replace(/\s+/g, " ").trim(), len);
+    if (t) out.add(t);
+  }
+  return [...out].slice(0, max);
+}
+
 async function failed(db: Db, post: Post) {
+  // A re-sort that fails keeps the post's earlier topics.
+  if (post.status === "sorted") {
+    await db.from("posts").update({ sort_version: SORT_VERSION, batch_name: null }).eq("id", post.id);
+    return;
+  }
   const attempts = post.attempts + 1;
   await db.from("posts").update({ attempts, status: attempts >= 3 ? "failed" : "pending", batch_name: null }).eq("id", post.id);
 }
 
 /** The request for one group: instructions, then each post's line and pictures. */
 async function partsFor(db: Db, group: Post[], known: string[]): Promise<Part[]> {
-  const tree = (known.length ? known : SEED_TOPICS).join("\n");
+  const tree = [...new Set([...TAXONOMY, ...known])].sort().join("\n");
   const parts: Part[] = [{
     text:
 `Sort these ${group.length} saved Instagram posts into one person's topic tree.
@@ -353,10 +381,15 @@ Existing topic paths (reuse these exact names whenever they fit):
 ${tree}
 
 Rules:
-- For each post give 1 path, or 2 if it clearly covers two different subjects.
-- Go from broad to specific, 2 to ${MAX_DEPTH} levels, e.g. "Well-being / Physical / Health / Yoga".
-- Create a new branch only when nothing existing fits. Keep names short, in Title Case or as shown.
+- For each post give 1 to 3 paths: one for its main subject, more when it clearly fits other branches too
+  (e.g. a cricket player's photoshoot: "Sports / Cricket / Players / MS Dhoni" and "Entertainment / Glamour / Photoshoots").
+- Be specific: go 3 to ${MAX_DEPTH} levels deep. When one famous person is the main subject, add them as the last level.
+- Reuse existing names exactly. Add a new branch under the closest existing one when nothing fits well,
+  rather than using a vague parent. Keep names short, in Title Case or as shown.
 - Judge mainly from the images (text in images counts). Captions are hints only.
+- people: name every recognisable public figure shown or discussed. keywords: words someone would search with,
+  including nicknames, teams, places and styles (e.g. model, photoshoot, bikini, saree, gym, recipe).
+- Describe plainly; you are filing the person's own saved posts.
 - Answer for every post, using its code exactly as given.
 
 The posts follow. Each starts with a line "POST <code>", then its picture(s).`,
@@ -429,7 +462,7 @@ async function topicsOf(db: Db, userId: string, cache: Map<string, TopicCache>):
 }
 
 function normalisePaths(raw: string[]): string[][] {
-  return (raw ?? []).slice(0, 2).map((p) =>
+  return (raw ?? []).slice(0, 3).map((p) =>
     String(p).split("/").map((s) => s.trim().replace(/\s+/g, " ").replace(/\u0000/g, "")).map((s) => Array.from(s).slice(0, 40).join("")).filter(Boolean).slice(0, MAX_DEPTH)
   ).filter((p) => p.length > 0);
 }

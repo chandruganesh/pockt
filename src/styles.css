@@ -290,6 +290,7 @@ label { font-weight: 600; }
 .sub-item svg { color: var(--muted); }
 
 /* ---------- post tiles ---------- */
+.see-all { align-self: flex-start; margin-top: 12px; display: inline-flex; gap: 8px; align-items: center; text-decoration: none; }
 .post-list { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; }
 @media (min-width: 640px) { .post-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .post { border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; transition: transform .25s var(--ease), border-color .25s, box-shadow .25s; }

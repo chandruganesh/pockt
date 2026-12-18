@@ -4,7 +4,7 @@ import { type KindFilter } from "../components/Kinds";
 import { Library } from "../components/Library";
 import { api } from "../lib/api";
 import { topicHref } from "../lib/router";
-import type { Topic } from "../lib/types";
+import type { SearchSpec, Topic } from "../lib/types";
 
 /** A topic at any depth: breadcrumbs, its sub-topics, and the posts inside it. */
 export function TopicPage({ path }: { path: string }) {
@@ -59,6 +59,29 @@ export function TopicPage({ path }: { path: string }) {
 }
 
 /** Every saved post, or one type of post, with sort, dates and view options. */
+/** Link to every match of a search from Ask. */
+export function searchHref(s: SearchSpec): string {
+  return "#/search/" + encodeURIComponent(JSON.stringify(s));
+}
+
+/** Every post matching a search from Ask, with the library's views, sorts and filters. */
+export function SearchPage({ encoded }: { encoded: string }) {
+  let spec: SearchSpec | null = null;
+  try { spec = JSON.parse(decodeURIComponent(encoded)); } catch { /* bad link */ }
+  const crumbs = <nav aria-label="Breadcrumb" className="crumbs"><ol><li><a href="#/chat">Ask</a></li><li><span aria-current="page">Search</span></li></ol></nav>;
+  if (!spec?.groups?.length) return <>{crumbs}<p className="notice" role="alert">This search link is incomplete. Ask again from the Ask tab.</p></>;
+  return (
+    <>
+      {crumbs}
+      <header className="page-head">
+        <h1>{spec.label ? spec.label.charAt(0).toUpperCase() + spec.label.slice(1) : "Search"}</h1>
+        <p className="muted">Everything in your saves that mentions {spec.groups.map((g) => g.slice(0, 4).join(", ")).join(" and ")}{spec.groups[0].length > 4 ? "…" : ""}</p>
+      </header>
+      <Library search={spec} kind={spec.kind} />
+    </>
+  );
+}
+
 export function LibraryPage({ kind = "" }: { kind?: KindFilter }) {
   return (
     <>

@@ -207,22 +207,3 @@ export function batchUsage(model: string, data: Record<string, any> | undefined)
 export async function deleteBatch(name: string) {
   try { await send(name, { method: "DELETE" }); } catch { /* not important */ }
 }
-
-/** Topic tree used as a starting point, from the app's original brief. The AI adds branches as needed. */
-export const SEED_TOPICS = [
-  "Technology / AI",
-  "Technology / DevOps",
-  "Technology / Cloud",
-  "Technology / Development",
-  "Technology / DSA",
-  "Technology / Computer Architecture",
-  "Technology / Learning",
-  "Well-being / Physical / Health / Diet charts",
-  "Well-being / Physical / Health / Gym routines",
-  "Well-being / Physical / Health / Workouts",
-  "Well-being / Physical / Health / Yoga",
-  "Well-being / Physical / Health / Nutrients",
-  "Well-being / Physical / Health / Supplements",
-  "Well-being / Mental / Practices",
-  "Well-being / Mental / Improving your mind",
-];

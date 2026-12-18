@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { describeSave } from "../lib/dates";
 import { topicHref } from "../lib/router";
-import { instagramUrl, KIND_LABEL, topicName, type DateRange, type Post, type PostSort } from "../lib/types";
+import { instagramUrl, KIND_LABEL, topicName, type DateRange, type Post, type PostSort, type SearchSpec } from "../lib/types";
 import { usePagedPosts } from "../lib/usePagedPosts";
 import { DateFilter } from "./DateFilter";
 import { Icon } from "./Icon";
@@ -31,12 +31,12 @@ function readView(): View {
  * Every saved post that matches: type tabs, sort, date range, and a choice of
  * grid (2, 4 or 6 across) or list. Used for all saves, each type, and each topic.
  */
-export function Library({ topic, kind: initialKind = "", sortable = true }: { topic?: string; kind?: KindFilter; sortable?: boolean }) {
+export function Library({ topic, search, kind: initialKind = "", sortable = true }: { topic?: string; search?: SearchSpec; kind?: KindFilter; sortable?: boolean }) {
   const [kind, setKind] = useState<KindFilter>(initialKind);
-  const [range, setRange] = useState<DateRange | null>(null);
+  const [range, setRange] = useState<DateRange | null>(search?.range ?? null);
   const [sort, setSort] = useState<PostSort>("saved_desc");
   const [view, setView] = useState<View>(readView);
-  const paged = usePagedPosts({ topic, kind: kind || undefined, range, sort });
+  const paged = usePagedPosts({ topic, search: search ? { ...search, range: null } : undefined, kind: kind || undefined, range, sort });
 
   useEffect(() => { setKind(initialKind); }, [initialKind]);
   useEffect(() => { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); }, [view]);
