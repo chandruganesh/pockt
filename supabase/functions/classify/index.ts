@@ -8,7 +8,7 @@
 import { encodeBase64 } from "jsr:@std/encoding@1/base64";
 import { adminClient, corsHeaders, isServiceCall, json, sleep, userIdFrom } from "../_shared/common.ts";
 import {
-  batchUsage, buildRequest, createBatch, deleteBatch, GEMINI_DELAY_MS, GeminiError, generateJson, getBatch,
+  batchUsage, buildRequest, createBatch, deleteBatch, GEMINI_DELAY_MS, GeminiError, generateJson, getBatch, RESORT_MODEL,
   PAID_DELAY_MS, type Part, PLAN_OVERRIDE, RateLimited, answerFrom,
 } from "../_shared/gemini.ts";
 import { TAXONOMY } from "../_shared/taxonomy.ts";
@@ -29,7 +29,9 @@ const BATCH_GIVE_UP_MS = 72 * 3600_000;
 const MAX_DEPTH = 5;
 const TIME_BUDGET_MS = 110_000; // stop starting new work before the function's time limit
 const SYSTEM = "You organise a person's saved social media posts into a tidy, consistent topic tree.";
-const COLUMNS = "id,user_id,code,kind,username,caption,thumb_path,attempts,has_media,media,status,sort_version";
+const COLUMNS = "id,user_id,code,kind,username,caption,summary,thumb_path,attempts,has_media,media,status,sort_version";
+/** Re-sorts send no pictures, so far more posts fit in one request. */
+const RESORT_GROUP = 50;
 /** Posts sorted with an older version of the rules are sorted again (wider topic tree, people, keywords). */
 const SORT_VERSION = 2;
 /** Waiting posts, and sorted ones due for a re-sort. */
@@ -38,7 +40,7 @@ const QUEUE = `and(status.eq.pending,attempts.lt.3),and(status.eq.sorted,sort_ve
 type Post = {
   id: string; user_id: string; code: string; kind: string; username: string | null;
   caption: string | null; thumb_path: string | null; attempts: number; has_media: boolean;
-  media: { img?: string[]; th?: string | null }; status: string; sort_version: number;
+  media: { img?: string[]; th?: string | null }; status: string; sort_version: number; summary: string | null;
 };
 type Answer = { posts: { code: string; summary: string; topics: string[]; people?: string[]; keywords?: string[] }[] };
 type BatchRow = {
@@ -211,9 +213,13 @@ async function sendBatch(db: Db, userId: string, cache: TopicCache) {
     .order("status", { ascending: true }).order("priority", { ascending: false }).order("created_at", { ascending: true })
     .limit(BATCH_MAX_POSTS);
   if (error) throw new Error(error.message);
-  const posts = (data ?? []) as Post[];
+  // New posts come first; once they are done, re-sorts go in their own cheaper, text-only batches.
+  const all = (data ?? []) as Post[];
+  const resort = all[0]?.status === "sorted";
+  const posts = all.filter((p) => (p.status === "sorted") === resort);
+  const size = resort ? RESORT_GROUP : BATCH_GROUP;
   const groups: Post[][] = [];
-  for (let i = 0; i < posts.length; i += BATCH_GROUP) groups.push(posts.slice(i, i + BATCH_GROUP));
+  for (let i = 0; i < posts.length; i += size) groups.push(posts.slice(i, i + size));
 
   // Build requests (pictures included) until the size limit.
   const built: { group: Post[]; parts: Part[] }[] = [];
@@ -232,8 +238,9 @@ async function sendBatch(db: Db, userId: string, cache: TopicCache) {
   if (!built.length) return;
 
   const { name, model } = await createBatch(
-    () => built.map((b, i) => ({ key: String(i), request: buildRequest(b.parts, SCHEMA, SYSTEM) })),
-    `pockt-${built.length * BATCH_GROUP}-posts`,
+    (model) => built.map((b, i) => ({ key: String(i), request: buildRequest(b.parts, SCHEMA, SYSTEM, model) })),
+    `pockt-${resort ? "resort" : "sort"}-${built.reduce((n, b) => n + b.group.length, 0)}-posts`,
+    resort ? RESORT_MODEL : undefined,
   );
   const { error: rowErr } = await db.from("ai_batches").insert({
     name, user_id: userId, model, groups: built.map((b) => b.group.map((p) => p.id)), state: "running",
@@ -389,6 +396,7 @@ Rules:
 - Reuse existing names exactly. Add a new branch under the closest existing one when nothing fits well,
   rather than using a vague parent. Keep names short, in Title Case or as shown.
 - Judge mainly from the images (text in images counts). Captions are hints only.
+  A post without pictures may have an earlier description of its picture: trust that description.
 - people: name every recognisable public figure shown or discussed. keywords: words someone would search with,
   including nicknames, teams, places and styles (e.g. model, photoshoot, bikini, saree, gym, recipe).
 - Describe plainly; you are filing the person's own saved posts.
@@ -400,6 +408,7 @@ The posts follow. Each starts with a line "POST <code>", then its picture(s).`,
   // Small thumbnails, read in parallel: the stored one, plus up to 2 more carousel slides while their links work.
   const images = await Promise.all(group.map(async (post) => {
     const list: { bytes: Uint8Array; type: string }[] = [];
+    if (post.status === "sorted") return list; // a re-sort: its earlier description stands in for the picture
     if (post.thumb_path) {
       const { data } = await db.storage.from("thumbs").download(post.thumb_path);
       if (data) list.push({ bytes: new Uint8Array(await data.arrayBuffer()), type: "image/jpeg" });
@@ -421,7 +430,9 @@ The posts follow. Each starts with a line "POST <code>", then its picture(s).`,
     parts.push({
       text: `POST ${post.code}\nType: ${post.kind} by @${post.username ?? "unknown"}\n` +
         (post.caption ? `Caption (hint): ${post.caption.slice(0, 300)}` : "No caption.") +
-        (images[i].length ? "" : "\nNo picture available: judge from the creator and caption, and keep the path broad."),
+        (images[i].length ? ""
+          : post.status === "sorted" && post.summary ? `\nEarlier description of the picture: ${post.summary}`
+          : "\nNo picture available: judge from the creator and caption, and keep the path broad."),
     });
     for (const img of images[i]) parts.push({ inline_data: { mime_type: img.type || "image/jpeg", data: encodeBase64(img.bytes) } });
   });

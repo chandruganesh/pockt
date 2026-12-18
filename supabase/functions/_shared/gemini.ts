@@ -31,6 +31,9 @@ export function costOf(u: Usage, batch: boolean): number {
 let lowResolution = Deno.env.get("GEMINI_IMAGE_RESOLUTION") !== "default";
 let minimalThinking = true;
 
+/** The cheaper model used to re-file posts that were already sorted (text only, no pictures). */
+export const RESORT_MODEL = Deno.env.get("GEMINI_RESORT_MODEL") ?? "gemini-2.5-flash-lite";
+
 export class RateLimited extends Error {}
 export class GeminiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -42,14 +45,16 @@ export type Part =
 export type Usage = { model: string; input: number; output: number };
 
 /** The body of one generateContent request. */
-export function buildRequest(parts: Part[], schema: Record<string, unknown>, system?: string) {
+export function buildRequest(parts: Part[], schema: Record<string, unknown>, system?: string, model?: string) {
+  // 2.5 models don't take thinkingLevel; their lite model doesn't think unless asked, so leave it out.
+  const thinking = minimalThinking && !model?.startsWith("gemini-2.5");
   return {
     ...(system ? { system_instruction: { parts: [{ text: system }] } } : {}),
     contents: [{ role: "user", parts }],
     generationConfig: {
       temperature: 0.2, responseMimeType: "application/json", responseSchema: schema,
       ...(lowResolution ? { mediaResolution: "MEDIA_RESOLUTION_LOW" } : {}),
-      ...(minimalThinking ? { thinkingConfig: { thinkingLevel: "MINIMAL" } } : {}),
+      ...(thinking ? { thinkingConfig: { thinkingLevel: "MINIMAL" } } : {}),
     },
   };
 }
@@ -106,14 +111,19 @@ export function answerFrom<T>(data: Record<string, any> | undefined): T {
 }
 
 /** Runs `attempt` with each model until one exists, retrying once per refused cost saver. */
-async function withModel<T>(attempt: (model: string) => Promise<Response>, done: (res: Response, model: string) => Promise<T>): Promise<T> {
-  const candidates = workingModel ? [workingModel] : MODELS;
+async function withModel<T>(
+  attempt: (model: string) => Promise<Response>,
+  done: (res: Response, model: string) => Promise<T>,
+  prefer?: string,
+): Promise<T> {
+  const usual = workingModel ? [workingModel] : MODELS;
+  const candidates = prefer ? [prefer, ...usual.filter((m) => m !== prefer)] : usual;
   let lastError = "";
   for (const model of candidates) {
     for (let tries = 0; tries < 3; tries++) {
       const res = await attempt(model);
       if (res.status === 404) { lastError = `${model} isn't available`; break; } // retired or not offered: next model
-      if (res.ok) { workingModel = model; return await done(res, model); }
+      if (res.ok) { if (model !== prefer) workingModel = model; return await done(res, model); }
       const body = googleMessage(await res.text());
       if (dropRefusedOption(res.status, body)) continue;
       if (res.status === 429) throw new RateLimited(body);
@@ -142,10 +152,12 @@ export async function generateJson<T>(
 export type BatchItem = { request: ReturnType<typeof buildRequest>; key: string };
 
 /** Submits a batch job; returns its name (e.g. "batches/abc123") and the model it uses. */
-export async function createBatch(items: () => BatchItem[], label: string): Promise<{ name: string; model: string }> {
+export async function createBatch(
+  items: (model: string) => BatchItem[], label: string, prefer?: string,
+): Promise<{ name: string; model: string }> {
   return await withModel(
     (model) => {
-      const list = items(); // built afresh each try, so a refused cost saver is left out
+      const list = items(model); // built afresh each try, so a refused cost saver is left out
       return send(`models/${model}:batchGenerateContent`, {
         method: "POST",
         body: JSON.stringify({
@@ -162,6 +174,7 @@ export async function createBatch(items: () => BatchItem[], label: string): Prom
       if (!name) throw new Error("Gemini didn't name the batch");
       return { name: String(name).replace(/^operations\//, "batches/"), model };
     },
+    prefer,
   );
 }
 
