@@ -330,7 +330,9 @@ async function applyAnswer(db: Db, group: Post[], answer: Answer, cache: TopicCa
     const people = cleanList(a.people, 6, 60);
     const keywords = cleanList(a.keywords, 8, 40);
     await db.from("posts").update({
-      status: "sorted", sorted_at: new Date().toISOString(), batch_name: null, sort_version: SORT_VERSION,
+      status: "sorted", sorted_at: new Date().toISOString(), batch_name: null,
+      // A batch sent before the wider tree shipped answers without keywords: keep it queued for a re-sort.
+      sort_version: Array.isArray(a.keywords) || post.attempts >= 2 ? SORT_VERSION : 1,
       summary: clip(a.summary ?? "", 300), media: {}, attempts: post.attempts + 1, people, keywords,
       // What search reads besides caption, creator and summary.
       tags_text: clip([...people, ...keywords, ...paths.map((p) => p.join(" "))].join(" "), 1000),
